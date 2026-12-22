@@ -69,7 +69,8 @@ services:
     depends_on:
       - api
     ports:
-      - "3000:3000"
+      # Local-only by default; put an HTTPS reverse proxy (nginx/Caddy) in front. Override with WEB_BIND.
+      - "${WEB_BIND:-127.0.0.1:3000}:3000"
 
 volumes:
   pgdata:
