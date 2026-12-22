@@ -25,6 +25,8 @@ export const config = {
   appSecret: env('APP_SECRET', 'change-me-dev-app-secret-for-encryption-0000'),
   frontendUrl: env('FRONTEND_URL', 'http://localhost:3000'),
   publicApiUrl: env('PUBLIC_API_URL', 'http://localhost:4000'),
+  // Refresh cookie is HTTPS-only in production. COOKIE_SECURE=false is for temporary plain-HTTP test deployments only.
+  cookieSecure: env('COOKIE_SECURE', env('NODE_ENV', 'development') === 'production' ? 'true' : 'false') === 'true',
   workerInline: env('WORKER_INLINE', 'true') === 'true',
   fileStorageDir: env('FILE_STORAGE_DIR', './data/files'),
   legacyImportDir: env('LEGACY_IMPORT_DIR', './data/legacy'),

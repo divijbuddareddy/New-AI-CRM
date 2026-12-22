@@ -52,7 +52,7 @@ export class AuthController {
     res.cookie?.(REFRESH_COOKIE, refresh, {
       httpOnly: true,
       sameSite: 'strict',
-      secure: config.isProd,
+      secure: config.cookieSecure,
       path: '/api/v1/auth',
       maxAge: config.refreshTokenTtlSec * 1000,
     });
