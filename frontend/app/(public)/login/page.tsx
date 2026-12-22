@@ -21,7 +21,12 @@ function LoginForm() {
   };
 
   const [demo, setDemo] = useState(false);
+  const [signup, setSignup] = useState(false);
   useEffect(() => {
+    fetch('/api/v1/auth/signup-status')
+      .then((r) => r.json())
+      .then((j) => setSignup(!!j?.data?.enabled))
+      .catch(() => undefined);
     fetch('/api/v1/health')
       .then((r) => r.json())
       .then((j) => setDemo(!!j?.data?.demo))
@@ -75,6 +80,14 @@ function LoginForm() {
           <Link href="/reset-password" className="text-brand-700 hover:underline">
             Forgot password?
           </Link>
+          {signup && (
+            <div className="mt-2">
+              New here?{' '}
+              <Link href="/signup" className="font-medium text-brand-700 hover:underline">
+                Create an account
+              </Link>
+            </div>
+          )}
         </div>
       )}
       {demo && !mfaToken && (

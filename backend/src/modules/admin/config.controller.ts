@@ -281,6 +281,7 @@ function validateSetting(key: string, value: any) {
     qualification_required_fields: z.array(z.string()),
     win_policy: z.object({ require_evidence: z.boolean(), require_final_value: z.boolean() }),
     digest: z.object({ enabled: z.boolean(), hour_local: z.number().int().min(0).max(23) }),
+    signup: z.object({ enabled: z.boolean(), role: z.enum(['sales_exec', 'sales_manager', 'lead_ops', 'finance']) }),
     ai: z.object({
       enabled: z.boolean(),
       provider: z.enum(['mock', 'anthropic']),

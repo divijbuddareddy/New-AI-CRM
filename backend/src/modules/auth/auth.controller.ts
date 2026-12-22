@@ -11,6 +11,7 @@ import { badRequest, parse, unauthorized } from '../../common/http';
 import { decryptSecret, encryptSecret, randomToken, sha256, uuid } from '../../common/util';
 import { EventsService } from '../../core/events.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { SettingsService } from '../../core/settings.service';
 
 const REFRESH_COOKIE = 'crm_rt';
 const attempts = new Map<string, { n: number; at: number }>();
@@ -33,7 +34,7 @@ export const passwordSchema = z
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private db: Db, private events: EventsService, private notifications: NotificationsService) {}
+  constructor(private db: Db, private events: EventsService, private notifications: NotificationsService, private settings: SettingsService) {}
 
   private rateLimit(key: string) {
     const now = Date.now();
@@ -260,6 +261,37 @@ export class AuthController {
       if (inv.team_id) await this.db.query('INSERT INTO team_memberships (id, team_id, user_id) VALUES (?, ?, ?)', [uuid(), inv.team_id, id]);
       await this.db.query('UPDATE invitations SET accepted_at = now() WHERE id = ?', [inv.id]);
       await this.events.audit({ id, via: 'jwt' } as any, 'user', id, 'invitation_accepted', null, { email: inv.email, role: inv.role });
+    });
+    invalidateUserCache();
+    const user = await this.db.one<any>('SELECT * FROM users WHERE id = ?', [id]);
+    return this.issueSession(user, req, res);
+  }
+
+  /** Public: lets the login page know whether to show a "Sign up" link. */
+  @Public()
+  @Get('signup-status')
+  async signupStatus() {
+    const s = await this.settings.get('signup');
+    return { enabled: !!s?.enabled };
+  }
+
+  /** Public self-service sign-up. Disabled unless an admin turns it on; role comes from settings, never from the client. */
+  @Public()
+  @Post('signup')
+  @HttpCode(200)
+  async signup(@Body() body: any, @Req() req: any, @Res({ passthrough: true }) res: any) {
+    const s = await this.settings.get('signup');
+    if (!s?.enabled) throw badRequest('Sign-up is not available. Ask an administrator for an invitation.');
+    this.rateLimit('signup:' + (req.ip ?? 'unknown'));
+    const b = parse(z.object({ full_name: z.string().trim().min(2).max(120), email: z.string().trim().email().max(200), password: passwordSchema }), body);
+    const email = b.email.toLowerCase();
+    const exists = await this.db.one('SELECT id FROM users WHERE lower(email) = ?', [email]);
+    if (exists) throw badRequest('An account with this email already exists. Sign in instead.');
+    const role = String(s.role);
+    const id = uuid();
+    await this.db.tx(async () => {
+      await this.db.query('INSERT INTO users (id, email, full_name, password_hash, role, is_sales) VALUES (?, ?, ?, ?, ?, ?)', [id, email, b.full_name, await bcrypt.hash(b.password, 10), role, ['sales_exec', 'sales_manager'].includes(role)]);
+      await this.events.audit({ id, via: 'jwt' } as any, 'user', id, 'self_signup', null, { email, role, ip: req.ip ?? null });
     });
     invalidateUserCache();
     const user = await this.db.one<any>('SELECT * FROM users WHERE id = ?', [id]);

@@ -255,7 +255,7 @@ function AiSettings() {
   );
 }
 
-const SETTING_KEYS = ['sla', 'assignment', 'working_hours', 'qualification_required_fields', 'win_policy', 'digest', 'company', 'communication'];
+const SETTING_KEYS = ['signup', 'sla', 'assignment', 'working_hours', 'qualification_required_fields', 'win_policy', 'digest', 'company', 'communication'];
 function Settings() {
   const { data, error, reload } = useApi<any>('/config/settings');
   const { reload: reloadSession } = useSession();

@@ -28,6 +28,8 @@ export const SETTING_DEFAULTS: Record<string, any> = {
   qualification_required_fields: ['service_category_id', 'qualification.problem', 'qualification.timeline'],
   win_policy: { require_evidence: true, require_final_value: true },
   digest: { enabled: true, hour_local: 9 },
+  // Open self-service sign-up. Off by default; new accounts get `role` (never admin/founder).
+  signup: { enabled: false, role: 'sales_exec' },
   ai: {
     enabled: false,
     provider: 'mock', // mock | anthropic
