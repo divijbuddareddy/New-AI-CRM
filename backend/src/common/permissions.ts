@@ -1,0 +1,115 @@
+/** Permission catalogue. Enforced server-side on UI-facing APIs, exports, workers and AI tools. */
+export const P = {
+  LEAD_READ: 'lead.read',
+  LEAD_CREATE: 'lead.create',
+  LEAD_UPDATE: 'lead.update',
+  LEAD_ASSIGN: 'lead.assign',
+  LEAD_BULK: 'lead.bulk',
+  LEAD_MERGE: 'lead.merge',
+  LEAD_REOPEN: 'lead.reopen',
+  LEAD_CONVERT: 'lead.convert',
+  LEAD_INTAKE: 'lead.intake',
+  DEAL_READ: 'deal.read',
+  DEAL_CREATE: 'deal.create',
+  DEAL_UPDATE: 'deal.update',
+  DEAL_CLOSE: 'deal.close',
+  DEAL_REOPEN: 'deal.reopen',
+  DEAL_FINANCIALS: 'deal.financials',
+  PROBABILITY_OVERRIDE: 'deal.probability_override',
+  PROPOSAL_APPROVE: 'proposal.approve',
+  CONTACT_READ: 'contact.read',
+  CONTACT_WRITE: 'contact.write',
+  TASK_READ: 'task.read',
+  TASK_WRITE: 'task.write',
+  DASHBOARD: 'dashboard.read',
+  REPORT_READ: 'report.read',
+  TARGET_MANAGE: 'target.manage',
+  DATA_EXPORT: 'data.export',
+  DATA_IMPORT: 'data.import',
+  RECORD_SHARE: 'record.share',
+  CONFIG_MANAGE: 'config.manage',
+  USER_MANAGE: 'user.manage',
+  AUTOMATION_MANAGE: 'automation.manage',
+  INTEGRATION_MANAGE: 'integration.manage',
+  REVENUE_READ: 'revenue.read',
+  REVENUE_RECONCILE: 'revenue.reconcile',
+  AUDIT_READ: 'audit.read',
+  FILE_UPLOAD: 'file.upload',
+  COMM_SEND: 'communication.send',
+  AI_USE: 'ai.use',
+  AI_APPROVE: 'ai.approve',
+  AI_MANAGE: 'ai.manage',
+} as const;
+
+export type Permission = (typeof P)[keyof typeof P];
+export const ALL_PERMISSIONS: string[] = Object.values(P);
+
+export type RecordScope = 'all' | 'team' | 'own' | 'none';
+
+export const ROLE_DEFS: Array<{ key: string; name: string; description: string; scope: RecordScope; permissions: string[] }> = [
+  {
+    key: 'founder',
+    name: 'Founder / CEO',
+    description: 'All company sales records, dashboards, targets and approvals, plus user, integration and configuration management.',
+    scope: 'all',
+    permissions: ALL_PERMISSIONS.filter((p) => ![P.LEAD_INTAKE].includes(p as any)),
+  },
+  {
+    key: 'sales_manager',
+    name: 'Sales Manager',
+    description: 'Assigns leads, coaches the team, reviews team pipeline, approves stage exceptions and manages targets.',
+    scope: 'team',
+    permissions: [
+      P.LEAD_READ, P.LEAD_CREATE, P.LEAD_UPDATE, P.LEAD_ASSIGN, P.LEAD_BULK, P.LEAD_MERGE, P.LEAD_REOPEN, P.LEAD_CONVERT,
+      P.DEAL_READ, P.DEAL_CREATE, P.DEAL_UPDATE, P.DEAL_CLOSE, P.DEAL_REOPEN, P.DEAL_FINANCIALS, P.PROBABILITY_OVERRIDE, P.PROPOSAL_APPROVE,
+      P.CONTACT_READ, P.CONTACT_WRITE, P.TASK_READ, P.TASK_WRITE, P.DASHBOARD, P.REPORT_READ, P.TARGET_MANAGE,
+      P.DATA_EXPORT, P.DATA_IMPORT, P.RECORD_SHARE, P.REVENUE_READ, P.FILE_UPLOAD, P.COMM_SEND, P.AI_USE, P.AI_APPROVE,
+    ],
+  },
+  {
+    key: 'sales_exec',
+    name: 'Sales Executive',
+    description: 'Works own leads and deals, logs activity, creates tasks and submits proposals for review.',
+    scope: 'own',
+    permissions: [
+      P.LEAD_READ, P.LEAD_CREATE, P.LEAD_UPDATE, P.LEAD_CONVERT,
+      P.DEAL_READ, P.DEAL_CREATE, P.DEAL_UPDATE, P.DEAL_CLOSE, P.DEAL_FINANCIALS,
+      P.CONTACT_READ, P.CONTACT_WRITE, P.TASK_READ, P.TASK_WRITE, P.DASHBOARD, P.RECORD_SHARE,
+      P.FILE_UPLOAD, P.COMM_SEND, P.AI_USE,
+    ],
+  },
+  {
+    key: 'lead_ops',
+    name: 'Lead Operations / Marketing',
+    description: 'Imports and creates leads, maintains source/campaign data, resolves duplicates and monitors intake.',
+    scope: 'all',
+    permissions: [
+      P.LEAD_READ, P.LEAD_CREATE, P.LEAD_UPDATE, P.LEAD_ASSIGN, P.LEAD_BULK, P.LEAD_MERGE,
+      P.DEAL_READ, P.CONTACT_READ, P.CONTACT_WRITE, P.TASK_READ, P.TASK_WRITE, P.DASHBOARD, P.REPORT_READ,
+      P.DATA_IMPORT, P.DATA_EXPORT, P.FILE_UPLOAD,
+    ],
+  },
+  {
+    key: 'finance',
+    name: 'Finance / Accounts',
+    description: 'Reconciles won deals to quotations, invoices and payments. No sales-stage edits.',
+    scope: 'all',
+    permissions: [
+      P.DEAL_READ, P.DEAL_FINANCIALS, P.CONTACT_READ, P.DASHBOARD, P.REPORT_READ, P.REVENUE_READ, P.REVENUE_RECONCILE, P.DATA_EXPORT,
+    ],
+  },
+  {
+    key: 'admin',
+    name: 'System Administrator',
+    description: 'Manages users, roles, integrations, automation configuration and technical operations. Data access is logged.',
+    scope: 'all',
+    permissions: ALL_PERMISSIONS.filter((p) => p !== P.LEAD_INTAKE),
+  },
+  {
+    key: 'service',
+    name: 'AI / Integration service user',
+    description: 'Least-privilege non-interactive account. Effective rights are further limited by API key scopes.',
+    scope: 'all',
+    permissions: [P.LEAD_INTAKE, P.LEAD_CREATE, P.LEAD_READ, P.TASK_WRITE, P.TASK_READ],
+  },
+];

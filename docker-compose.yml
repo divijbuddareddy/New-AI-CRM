@@ -1,0 +1,76 @@
+# Production-like stack: PostgreSQL + API + background worker + web.
+# 1. cp .env.production.example .env.production and fill in every value
+# 2. docker compose --env-file .env.production up -d --build
+# Put a TLS-terminating reverse proxy (Caddy, nginx, a cloud load balancer) in front of "web".
+name: sales-crm
+
+services:
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: crm
+      POSTGRES_USER: crm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U crm -d crm"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment: &api_env
+      NODE_ENV: production
+      PORT: 4000
+      DATABASE_URL: postgres://crm:${POSTGRES_PASSWORD}@db:5432/crm
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET}
+      APP_SECRET: ${APP_SECRET:?set APP_SECRET}
+      FRONTEND_URL: ${FRONTEND_URL:?set FRONTEND_URL}
+      PUBLIC_API_URL: ${FRONTEND_URL}
+      # The dedicated worker container runs jobs; keep the API process request-only.
+      WORKER_INLINE: "false"
+      FILE_STORAGE_DIR: /app/data/files
+      LEGACY_IMPORT_DIR: /app/data/legacy
+      SEED_DEMO: "false"
+      INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-claude-opus-5-5}
+    volumes:
+      - files:/app/data/files
+      - ./legacy-export:/app/data/legacy:ro
+
+  worker:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment: *api_env
+    command: ["node", "--enable-source-maps", "dist/worker.js"]
+    volumes:
+      - files:/app/data/files
+    healthcheck:
+      disable: true
+
+  web:
+    build:
+      context: ./frontend
+      args:
+        API_ORIGIN: http://api:4000
+    restart: unless-stopped
+    depends_on:
+      - api
+    ports:
+      - "3000:3000"
+
+volumes:
+  pgdata:
+  files:

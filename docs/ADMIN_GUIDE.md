@@ -1,0 +1,70 @@
+# Administrator guide
+
+Every change on these screens is recorded in **Admin → Audit log**, with who made it, when, and the before and after values.
+
+## Users and access
+
+**Admin → Users & teams**
+
+- **Invite** users by email with a role and a team. The invite link is single-use and expires. Until an email integration is connected, copy the link from the confirmation and send it yourself.
+- **Roles** control what a user can do. The record scope controls which records they see:
+
+  | Role | Scope | Typical use |
+  |---|---|---|
+  | Founder | all | Company view, approvals |
+  | Sales manager | team | Team pipeline, reassignment, targets |
+  | Sales executive | own | Own and shared leads and deals |
+  | Lead operations | all leads | Intake, assignment, imports |
+  | Finance | all | Revenue references, reconciliation |
+  | Admin | all | Configuration and users |
+
+- **Deactivate** a leaver instead of deleting them; their history stays attributed. Reassign their open leads from the Leads list with bulk assign.
+- **Sign out** revokes all of a user's sessions immediately. **Unlock** clears a lockout after failed logins.
+- **API keys** are for website forms and other systems. Give each key only the scopes it needs, usually just `lead.intake`. The key is shown once.
+
+## Configuration
+
+**Admin → Configuration**
+
+- **Services & sources**: service categories, lead sources, campaigns and tags. Deactivate values instead of deleting them, so past reports stay intact.
+- **Picklists**: loss reasons, win evidence types, task outcomes and other picklist values.
+- **Pipeline stages**:
+  - Each stage has a probability, used for the weighted forecast, and requirements that must be met before a deal can enter it, for example a proposal sent or a decision maker identified.
+  - Won and Lost are fixed stages and are set through the Won and Lost actions.
+- **Message templates**: email, WhatsApp and SMS templates with placeholders such as `{{lead.full_name}}`. Only approved templates can be sent.
+- **AI**: off by default. Controls the provider, whether CRM data may leave the server, PII masking, model, effort and which features are enabled.
+- **SLAs & policies**:
+  - first-response and escalation minutes
+  - working hours and holidays
+  - assignment mode (round robin, workload or manual) and eligible users
+  - fields required before qualification
+  - win evidence policy
+  - daily digest
+
+  These are edited as JSON. The server validates every change before saving it.
+
+## Automations
+
+**Admin → Automations**
+
+- A rule is: **trigger event** → **conditions** → **actions**, for example `lead.created`, `lead.owner_id is_empty`, `assign_lead` + `notify owner`. Scheduled rules use `schedule.scan` with a selector, such as overdue tasks or unassigned leads.
+- New rules are created **disabled**. Use **Dry run** to see what a rule would do against a real record without changing anything, then enable it.
+- **Run history** shows every run and its outcome. Failed runs retry automatically with backoff. Replaying a run is safe because duplicate tasks and notifications are prevented.
+- **Jobs** and **Event outbox** show anything stuck or failed, with a **Retry** button.
+
+## Integrations
+
+**Admin → Integrations**
+
+- Add a connection per provider. Secrets are encrypted and never shown again. Click **Test** to check it.
+- The inbound webhook URL is shown in each connection's details. Inbound events with invalid signatures are rejected and logged.
+- **Accounting**: once a connector is linked, invoices and payments sync as revenue references. Figures are labelled verified, manual or unverified, and the **Revenue reconciliation** report compares booked, invoiced and collected amounts.
+
+## Imports and exports
+
+- **Admin → CSV import**: upload the file, check the column mapping, review errors and possible duplicates, then commit. Every import can be **rolled back**: its leads are archived and their open tasks cancelled. Leads that already have logged activity are kept.
+- Exports (CSV) obey record scope and are audited. Sales executives cannot export.
+
+## AI approvals
+
+The AI only reads records the requesting user can see, and it never changes data directly. Proposed changes (tasks, lead updates, automation rules) go to **AI assistant → Approvals**. A user can approve low-risk proposals on their own records. Automation rules need an admin, and they are created disabled. Every AI call is logged with the provider, model, tools used and outcome.

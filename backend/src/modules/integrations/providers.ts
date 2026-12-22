@@ -1,0 +1,206 @@
+/**
+ * Provider adapters. Each adapter isolates vendor-specific payloads and credentials so a vendor can be
+ * replaced without touching CRM business logic. Secrets are passed in decrypted only at call time.
+ */
+import { hmacSha256, randomToken } from '../../common/util';
+
+export interface SendResult {
+  provider_message_id: string;
+  status: 'sent' | 'queued';
+  raw?: any;
+}
+
+export interface MessageProvider {
+  send(input: { to: string; subject?: string | null; body: string; template_external_id?: string | null; variables?: Record<string, string> }, config: any, secret: string | null): Promise<SendResult>;
+}
+
+export interface AccountingDoc {
+  doc_type: 'quotation' | 'sales_order' | 'invoice' | 'credit_note' | 'payment';
+  external_record_id: string;
+  external_customer_id?: string | null;
+  external_invoice_id?: string | null;
+  amount: number;
+  currency: string;
+  doc_date: string; // YYYY-MM-DD
+  deal_ref?: string | null; // CRM deal id if the accounting system stores it
+  customer_name?: string | null;
+}
+
+export interface AccountingProvider {
+  fetchDocuments(since: Date | null, config: any, secret: string | null, ctx: { wonDeals: any[] }): Promise<AccountingDoc[]>;
+}
+
+async function postJson(url: string, body: any, headers: Record<string, string>, timeoutMs = 15000) {
+  const ctl = new AbortController();
+  const t = setTimeout(() => ctl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body), signal: ctl.signal });
+    const text = await res.text();
+    let json: any = null;
+    try {
+      json = JSON.parse(text);
+    } catch {
+      /* non-JSON */
+    }
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${text.slice(0, 300)}`);
+    return { status: res.status, json, text };
+  } finally {
+    clearTimeout(t);
+  }
+}
+
+/** Development / test adapter: records the message and logs it; nothing leaves the server. */
+export const consoleProvider: MessageProvider = {
+  async send(input) {
+    const id = 'console_' + randomToken(8);
+    console.log(`[provider:console] message ${id} to=${input.to.replace(/.(?=.{3})/g, '*')} subject=${input.subject ?? ''}`);
+    return { provider_message_id: id, status: 'sent' };
+  },
+};
+
+/** Generic signed HTTP webhook (works with Zapier/Make/n8n or an in-house relay). */
+export const httpWebhookProvider: MessageProvider = {
+  async send(input, config, secret) {
+    if (!config?.url) throw new Error('Webhook URL not configured');
+    const body = { type: 'message.send', ...input, sent_at: new Date().toISOString() };
+    const ts = Math.floor(Date.now() / 1000).toString();
+    const sig = secret ? hmacSha256(secret, `${ts}.${JSON.stringify(body)}`) : '';
+    const r = await postJson(config.url, body, { 'X-CRM-Timestamp': ts, 'X-CRM-Signature': `v1=${sig}` });
+    return { provider_message_id: r.json?.id ?? 'webhook_' + randomToken(8), status: 'queued', raw: r.json };
+  },
+};
+
+/** SendGrid v3 Mail Send API. config: { from_email, from_name } secret: API key */
+export const sendgridProvider: MessageProvider = {
+  async send(input, config, secret) {
+    if (!secret) throw new Error('SendGrid API key not configured');
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 15000);
+    try {
+      const res = await fetch('https://api.sendgrid.com/v3/mail/send', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${secret}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          personalizations: [{ to: [{ email: input.to }] }],
+          from: { email: config.from_email, name: config.from_name ?? undefined },
+          subject: input.subject ?? '(no subject)',
+          content: [{ type: 'text/plain', value: input.body }],
+        }),
+        signal: ctl.signal,
+      });
+      if (res.status >= 300) throw new Error(`SendGrid HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+      return { provider_message_id: res.headers.get('x-message-id') ?? 'sg_' + randomToken(8), status: 'queued' };
+    } finally {
+      clearTimeout(t);
+    }
+  },
+};
+
+/**
+ * WhatsApp Business Cloud API (Meta). config: { phone_number_id, api_version, language, verify_token }.
+ * secret: the access token, or JSON {"access_token":"...","app_secret":"..."} (app_secret verifies inbound webhooks). Templates only.
+ */
+export const metaWhatsappProvider: MessageProvider = {
+  async send(input, config, rawSecret) {
+    let secret = rawSecret;
+    if (rawSecret?.trim().startsWith('{')) {
+      try {
+        secret = JSON.parse(rawSecret).access_token ?? null;
+      } catch {
+        secret = null;
+      }
+    }
+    if (!secret || !config?.phone_number_id) throw new Error('WhatsApp Cloud API not configured');
+    if (!input.template_external_id) throw new Error('WhatsApp outbound messages require an approved template (external_template_id)');
+    const version = config.api_version ?? 'v21.0';
+    const params = Object.values(input.variables ?? {}).map((v) => ({ type: 'text', text: v }));
+    const r = await postJson(
+      `https://graph.facebook.com/${version}/${config.phone_number_id}/messages`,
+      {
+        messaging_product: 'whatsapp',
+        to: input.to.replace(/^\+/, ''),
+        type: 'template',
+        template: { name: input.template_external_id, language: { code: config.language ?? 'en' }, components: params.length ? [{ type: 'body', parameters: params }] : [] },
+      },
+      { Authorization: `Bearer ${secret}` },
+    );
+    return { provider_message_id: r.json?.messages?.[0]?.id ?? 'wa_' + randomToken(8), status: 'sent', raw: r.json };
+  },
+};
+
+export const MESSAGE_PROVIDERS: Record<string, Record<string, MessageProvider>> = {
+  email: { console: consoleProvider, http_webhook: httpWebhookProvider, sendgrid: sendgridProvider },
+  whatsapp: { console: consoleProvider, http_webhook: httpWebhookProvider, meta_whatsapp: metaWhatsappProvider },
+  telephony: { console: consoleProvider, http_webhook: httpWebhookProvider },
+};
+
+/** Manual entries only: no sync (finance records references by hand; shown as unverified/manual). */
+export const manualAccounting: AccountingProvider = {
+  async fetchDocuments() {
+    return [];
+  },
+};
+
+/**
+ * Generic REST connector (provider-neutral). Expects GET {base_url}{documents_path}?since=ISO returning
+ * [{ doc_type, id, customer_id, invoice_id, amount, currency, date, deal_ref, customer_name }].
+ * A thin mapping service can expose any accounting system (Zoho Books, Tally, QuickBooks, ERPNext...) in this shape.
+ */
+export const genericRestAccounting: AccountingProvider = {
+  async fetchDocuments(since, config, secret) {
+    if (!config?.base_url) throw new Error('base_url not configured');
+    const url = new URL((config.documents_path ?? '/documents').replace(/^\/?/, '/'), config.base_url);
+    if (since) url.searchParams.set('since', since.toISOString());
+    const ctl = new AbortController();
+    const t = setTimeout(() => ctl.abort(), 30000);
+    try {
+      const res = await fetch(url, { headers: secret ? { Authorization: `Bearer ${secret}` } : {}, signal: ctl.signal });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const data: any = await res.json();
+      const list: any[] = Array.isArray(data) ? data : data.documents ?? data.data ?? [];
+      return list.map((d) => ({
+        doc_type: d.doc_type,
+        external_record_id: String(d.id),
+        external_customer_id: d.customer_id ?? null,
+        external_invoice_id: d.invoice_id ?? null,
+        amount: Number(d.amount),
+        currency: d.currency ?? 'INR',
+        doc_date: String(d.date).slice(0, 10),
+        deal_ref: d.deal_ref ?? null,
+        customer_name: d.customer_name ?? null,
+      }));
+    } finally {
+      clearTimeout(t);
+    }
+  },
+};
+
+/** Sandbox connector for UAT: generates invoice/payment documents for won deals. Labelled "sandbox" in every record. */
+export const sandboxAccounting: AccountingProvider = {
+  async fetchDocuments(_since, _config, _secret, ctx) {
+    const docs: AccountingDoc[] = [];
+    for (const d of ctx.wonDeals) {
+      const date = new Date(d.closed_at).toISOString().slice(0, 10);
+      docs.push({ doc_type: 'invoice', external_record_id: `SBX-INV-${d.id.slice(0, 8)}`, amount: Number(d.final_value), currency: d.currency, doc_date: date, deal_ref: d.id, external_customer_id: `SBX-CUST-${(d.organization_id ?? d.id).slice(0, 8)}` });
+      docs.push({ doc_type: 'payment', external_record_id: `SBX-PAY-${d.id.slice(0, 8)}`, external_invoice_id: `SBX-INV-${d.id.slice(0, 8)}`, amount: Math.round(Number(d.final_value) * 0.5), currency: d.currency, doc_date: date, deal_ref: d.id });
+    }
+    return docs;
+  },
+};
+
+export const ACCOUNTING_PROVIDERS: Record<string, AccountingProvider> = {
+  manual: manualAccounting,
+  generic_rest: genericRestAccounting,
+  sandbox: sandboxAccounting,
+};
+
+export const PROVIDER_CATALOGUE = {
+  email: ['console', 'http_webhook', 'sendgrid'],
+  whatsapp: ['console', 'http_webhook', 'meta_whatsapp'],
+  telephony: ['console', 'http_webhook'],
+  accounting: Object.keys(ACCOUNTING_PROVIDERS),
+  webhook_out: ['signed_webhook'],
+  web_form: ['web_form'],
+  delivery: ['http_webhook'],
+  calendar: ['ics_feed'],
+};

@@ -1,0 +1,45 @@
+{
+  "name": "crm-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "AI Automation Labs - Independent Sales CRM backend (NestJS modular monolith)",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsc -p tsconfig.json && node --enable-source-maps dist/main.js",
+    "start": "node --enable-source-maps dist/main.js",
+    "worker": "node --enable-source-maps dist/worker.js",
+    "migrate": "node dist/db/migrate-cli.js",
+    "seed": "node dist/db/seed-cli.js",
+    "migrate:legacy": "node dist/migration/legacy-etl-cli.js",
+    "test": "tsc -p tsconfig.json && node --test --test-concurrency=1 dist/test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^1.24.0",
+    "@electric-sql/pglite": "^0.6.4",
+    "@nestjs/common": "^11.2.14",
+    "@nestjs/core": "^11.2.14",
+    "@nestjs/platform-express": "^11.2.14",
+    "@nestjs/swagger": "^11.4.8",
+    "bcryptjs": "^3.0.3",
+    "jsonwebtoken": "^9.0.3",
+    "multer": "^2.5.0",
+    "otplib": "^12.0.1",
+    "pg": "^8.23.1",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.6",
+    "@types/jsonwebtoken": "^9.0.10",
+    "@types/multer": "^2.3.0",
+    "@types/node": "^26.6.12",
+    "@types/pg": "^8.23.1",
+    "@types/supertest": "^7.2.1",
+    "supertest": "^7.3.2",
+    "typescript": "5.9"
+  }
+}
