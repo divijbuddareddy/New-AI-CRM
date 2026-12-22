@@ -44,7 +44,8 @@ class HealthController {
     await this.db.query('SELECT 1');
     const jobs = await this.db.one<any>(`SELECT count(*) FILTER (WHERE status = 'queued')::int AS queued, count(*) FILTER (WHERE status = 'dead')::int AS dead FROM jobs`);
     // demo=true lets the login page offer one-click demo accounts; never in production or with a custom admin password.
-    const demo = config.seedDemo && !config.isProd && !process.env.INITIAL_ADMIN_PASSWORD;
+    // In production seedDemo is only true when SEED_DEMO=true is set explicitly (a deliberate test deployment).
+    const demo = config.seedDemo && !process.env.INITIAL_ADMIN_PASSWORD;
     return { status: 'ok', db: this.db.kind, db_latency_ms: Date.now() - started, jobs, demo, time: new Date().toISOString() };
   }
 }

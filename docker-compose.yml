@@ -38,7 +38,7 @@ services:
       WORKER_INLINE: "false"
       FILE_STORAGE_DIR: /app/data/files
       LEGACY_IMPORT_DIR: /app/data/legacy
-      SEED_DEMO: "false"
+      SEED_DEMO: ${SEED_DEMO:-false}
       INITIAL_ADMIN_EMAIL: ${INITIAL_ADMIN_EMAIL:-}
       INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
