@@ -68,3 +68,12 @@ Every change on these screens is recorded in **Admin → Audit log**, with who m
 ## AI approvals
 
 The AI only reads records the requesting user can see, and it never changes data directly. Proposed changes (tasks, lead updates, automation rules) go to **AI assistant → Approvals**. A user can approve low-risk proposals on their own records. Automation rules need an admin, and they are created disabled. Every AI call is logged with the provider, model, tools used and outcome.
+
+## Sales enhancements
+
+- **Campaign channel** (Email, WhatsApp, LinkedIn): required when a lead is added by hand or by CSV import (column `campaign_source`). The dashboard shows one card per channel.
+- **Automatic campaign leads:** create a key under Users → API keys with the `lead.intake` and `lead.create` scopes. Have the campaign tool (or Zapier/Make/n8n) send `POST /api/v1/intake/campaigns/email`, `/whatsapp` or `/linkedin` with header `X-Api-Key` and JSON `{"full_name": "...", "email": "...", "phone": "...", "company_name": "...", "interested": true}`. `full_name` and an email or phone are needed. Sending the same person again updates their lead.
+- **Pipeline stage and values**: update them on the lead page. Proposal sent needs a quoted value; Closed won needs a closed value. A converted lead follows its deal.
+- **Next action**: stored as a task, with a step, owner and due date. The lead list filters and sorts by action owner and due date.
+- **Demo meetings**: logged on the lead page.
+- **Payment reminders**: off by default. Turn them on under Configuration → SLAs & policies, connect an email provider under Integrations, and add a payment link to the lead. They stop when the lead is marked paid or closed.

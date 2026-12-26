@@ -93,6 +93,12 @@ export class ImportsController {
         lead.source_id = ref.sources.get(v.source.toLowerCase());
         if (!lead.source_id) rowErrors.push(`unknown source "${v.source}"`);
       } else lead.source_id = ref.sources.get('import');
+      if (!v.campaign_source) rowErrors.push('campaign channel is required (email, whatsapp or linkedin)');
+      else {
+        const channel = v.campaign_source.trim().toLowerCase();
+        if (['email', 'whatsapp', 'linkedin'].includes(channel)) lead.campaign_source = channel;
+        else rowErrors.push(`unknown campaign channel "${v.campaign_source}" (use email, whatsapp or linkedin)`);
+      }
       if (v.service) {
         lead.service_category_id = ref.services.get(v.service.toLowerCase());
         if (!lead.service_category_id) rowErrors.push(`unknown service "${v.service}"`);

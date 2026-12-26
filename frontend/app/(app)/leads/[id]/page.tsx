@@ -10,6 +10,7 @@ import { Badge, Button, Card, ErrorBox, Field, Input, KV, Modal, Select, Spinner
 import { Timeline } from '@/components/activity';
 import { AiPanel } from '@/components/ai-panel';
 import { ShareModal } from '@/components/share-modal';
+import { SalesCards } from '@/components/sales';
 
 export default function LeadDetail({ params }: { params: Promise<{ id: string }> }) {
   const { id } = use(params);
@@ -83,6 +84,7 @@ export default function LeadDetail({ params }: { params: Promise<{ id: string }>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
         <div className="space-y-4">
+          <SalesCards lead={lead} onDone={done} />
           <Card title="Details">
             <KV
               items={[

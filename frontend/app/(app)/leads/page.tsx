@@ -5,6 +5,7 @@ import { useApi, useSession } from '@/lib/session';
 import { api, download } from '@/lib/api';
 import { ago, dt, label } from '@/lib/format';
 import { LIFECYCLE, opt } from '@/lib/options';
+import { CHANNELS, STAGES } from '@/components/sales';
 import { Badge, Button, Card, ErrorBox, Input, LinkButton, Modal, PageHeader, Pager, Select, StatusBadge, Table, useFlash, Field } from '@/components/ui';
 
 const VIEWS = [
@@ -29,7 +30,7 @@ function Leads() {
     if (!('page' in patch)) p.delete('page');
     router.push(`/leads?${p.toString()}`);
   };
-  const filtersActive = Object.keys(query).filter((k) => !['page', 'view'].includes(k));
+  const filtersActive = Object.keys(query).filter((k) => !['page', 'view', 'sort'].includes(k));
 
   return (
     <div>
@@ -75,6 +76,11 @@ function Leads() {
           ) : (
             <span />
           )}
+          <Select aria-label="Campaign channel" value={query.campaign_source ?? ''} onChange={(e) => set({ campaign_source: e.target.value || undefined })} placeholder="Any channel" options={CHANNELS} />
+          <Select aria-label="Pipeline stage" value={query.pipeline_stage ?? ''} onChange={(e) => set({ pipeline_stage: e.target.value || undefined })} placeholder="Any stage" options={STAGES.map((s) => ({ value: s, label: label(s) }))} />
+          <Select aria-label="Action owner" value={query.action_owner_id ?? ''} onChange={(e) => set({ action_owner_id: e.target.value || undefined })} placeholder="Any action owner" options={[{ value: 'me', label: 'My actions' }, ...users.filter((u: any) => u.id !== me?.id).map((u: any) => ({ value: u.id, label: u.full_name }))]} />
+          <Select aria-label="Action due" value={query.due_within_days ?? ''} onChange={(e) => set({ due_within_days: e.target.value || undefined })} placeholder="Any due date" options={[{ value: '0', label: 'Due by today' }, { value: '3', label: 'Due within 3 days' }, { value: '7', label: 'Due within 7 days' }, { value: '30', label: 'Due within 30 days' }]} />
+          <Select aria-label="Sort" value={query.sort ?? ''} onChange={(e) => set({ sort: e.target.value || undefined })} placeholder="Newest first" options={[{ value: 'next_action', label: 'Sort by due date' }, { value: 'action_owner', label: 'Sort by action owner' }]} />
         </form>
         {filtersActive.length > 0 && (
           <div className="mb-3 flex flex-wrap items-center gap-2 text-xs">
@@ -119,11 +125,23 @@ function Leads() {
               { key: 'owner_name', header: 'Owner', render: (r: any) => r.owner_name ?? <Badge tone="red">Unassigned</Badge> },
               { key: 'source_name', header: 'Source', mobileHidden: true },
               { key: 'service_name', header: 'Service', mobileHidden: true },
+              { key: 'pipeline_stage', header: 'Stage', mobileHidden: true, render: (r: any) => label(r.pipeline_stage) },
               {
                 key: 'next_action_at',
                 header: 'Next action',
                 render: (r: any) =>
-                  r.missing_next_action ? <Badge tone="amber">⚑ Missing</Badge> : r.next_action_at ? <span className={r.next_action_overdue ? 'font-medium text-red-700' : ''}>{r.next_action_overdue ? '⚠ ' : ''}{dt(r.next_action_at)}</span> : '—',
+                  r.action_step ? (
+                    <span>
+                      {r.action_step}
+                      <span className={`block text-xs ${r.action_due_at && new Date(r.action_due_at) < new Date() ? 'font-medium text-red-700' : 'text-gray-500'}`}>
+                        {r.action_owner_name ?? 'No owner'} · {dt(r.action_due_at, false)}
+                      </span>
+                    </span>
+                  ) : r.missing_next_action ? (
+                    <Badge tone="amber">⚑ Missing</Badge>
+                  ) : (
+                    '—'
+                  ),
               },
               { key: 'created_at', header: 'Created', mobileHidden: true, render: (r: any) => <span title={dt(r.created_at)}>{ago(r.created_at)}</span> },
               {

@@ -1,4 +1,5 @@
 'use client';
+import { CHANNELS } from '@/components/sales';
 import { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -84,6 +85,9 @@ export default function NewLead() {
             </Field>
             <Field label="Designation">
               <Input value={f.designation ?? ''} onChange={up('designation')} />
+            </Field>
+            <Field label="Campaign channel" required error={fe.campaign_source}>
+              <Select value={f.campaign_source ?? ''} onChange={up('campaign_source')} placeholder="Select…" options={CHANNELS} required />
             </Field>
             <Field label="Source" error={fe.source_id}>
               <Select value={f.source_id ?? ''} onChange={up('source_id')} placeholder="Select…" options={opt(boot?.lead_sources)} />

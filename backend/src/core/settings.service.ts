@@ -52,6 +52,14 @@ export const SETTING_DEFAULTS: Record<string, any> = {
     },
   },
   communication: { rate_limit_per_minute: 30 },
+  // Email follow-up for leads at Proposal Sent with payment pending. Off until an admin turns it on.
+  payment_reminders: {
+    enabled: false,
+    interval_days: 2,
+    max_reminders: 5,
+    subject: 'Payment pending for your proposal',
+    body: 'Hi {{name}},\n\nThis is a reminder that payment for your proposal {{amount}} is still pending.\n\nYou can pay securely here: {{payment_link}}\n\nIf you have already paid, please ignore this email.\n\nThank you,\nAI Automation Labs',
+  },
 };
 
 @Injectable()

@@ -79,6 +79,7 @@ async function createLead(who: Who, extra: Record<string, any> = {}) {
   const t = tag();
   const body = {
     full_name: `Lead ${t}`,
+    campaign_source: 'email',
     email: `${t}@acceptance.test`,
     phone: uniquePhone(),
     company_name: `Company ${t}`,
@@ -184,7 +185,7 @@ describe('AT-001 New lead creation', () => {
   });
 
   it('rejects a lead without mandatory fields', async () => {
-    const res = await api('ops').post('/leads', { full_name: 'No Contact Details' });
+    const res = await api('ops').post('/leads', { campaign_source: 'email', full_name: 'No Contact Details' });
     expectStatus(res, 422);
     assert.equal(res.body.success, false);
     assert.ok(res.body.errors.some((e: any) => e.field === 'email'));
@@ -197,18 +198,18 @@ describe('AT-002 Duplicate warning', () => {
     const t = tag();
     const email = `Dup.${t}@Example.COM`;
     const phone = `+91 98${String(Date.now()).slice(-3)} ${String(Math.floor(Math.random() * 1e5)).padStart(5, '0')}`;
-    const first = await api('ops').post('/leads', { full_name: `Original ${t}`, email, phone });
+    const first = await api('ops').post('/leads', { campaign_source: 'email', full_name: `Original ${t}`, email, phone });
     expectStatus(first, 201);
     const original = first.body.data;
 
     // Same email, different case and surrounding spaces
-    const byEmail = await api('ops').post('/leads', { full_name: `Copy ${t}`, email: `  dup.${t}@example.com  ` });
+    const byEmail = await api('ops').post('/leads', { campaign_source: 'email', full_name: `Copy ${t}`, email: `  dup.${t}@example.com  ` });
     expectStatus(byEmail, 409, 'duplicate email');
     assert.ok(byEmail.body.errors.some((m: any) => m.id === original.id && m.match.includes('email')), 'returns the matching lead');
 
     // Same phone, different formatting (national format with leading 0 and dashes)
     const digits = original.phone_normalized.replace('+91', '');
-    const byPhone = await api('ops').post('/leads', { full_name: `Copy2 ${t}`, phone: `0${digits.slice(0, 5)}-${digits.slice(5)}` });
+    const byPhone = await api('ops').post('/leads', { campaign_source: 'email', full_name: `Copy2 ${t}`, phone: `0${digits.slice(0, 5)}-${digits.slice(5)}` });
     expectStatus(byPhone, 409, 'duplicate phone');
     assert.ok(byPhone.body.errors.some((m: any) => m.id === original.id && m.match.includes('phone')));
 
@@ -220,7 +221,7 @@ describe('AT-002 Duplicate warning', () => {
     assert.equal(await count(`SELECT 1 FROM leads WHERE email_normalized = ?`, [`dup.${t}@example.com`]), 1, 'no silent duplicate');
 
     // Explicit confirmation creates a new lead (user decision, not silent)
-    const confirmed = await api('ops').post('/leads', { full_name: `Confirmed ${t}`, email: `dup.${t}@example.com`, confirm_not_duplicate: true });
+    const confirmed = await api('ops').post('/leads', { campaign_source: 'email', full_name: `Confirmed ${t}`, email: `dup.${t}@example.com`, confirm_not_duplicate: true });
     expectStatus(confirmed, 201);
   });
 
@@ -229,7 +230,7 @@ describe('AT-002 Duplicate warning', () => {
     expectStatus(key, 201, 'create api key');
     const apiKey = key.body.data.api_key;
     const t = tag();
-    const first = await api('ops').post('/leads', { full_name: `Web ${t}`, email: `web.${t}@example.com` });
+    const first = await api('ops').post('/leads', { campaign_source: 'email', full_name: `Web ${t}`, email: `web.${t}@example.com` });
     expectStatus(first, 201);
 
     const res = await request(server).post(`${PREFIX}/intake/leads`).set('X-Api-Key', apiKey).send({ full_name: `Web Again ${t}`, email: ` WEB.${t}@Example.com`, source: 'website' });

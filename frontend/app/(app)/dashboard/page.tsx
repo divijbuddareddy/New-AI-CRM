@@ -4,6 +4,7 @@ import { useState } from 'react';
 import { useApi, useSession } from '@/lib/session';
 import { inr, label, minutes, num } from '@/lib/format';
 import { Card, ErrorBox, Input, PageHeader, Select, Spinner } from '@/components/ui';
+import { CampaignCards } from '@/components/sales';
 import { ColumnChart, HBarChart, StackedBars, StatTile } from '@/components/charts';
 
 const today = () => new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -66,6 +67,9 @@ export default function Dashboard() {
         {me?.scope !== 'own' && (
           <Select aria-label="Salesperson" className="w-auto" value={owner} onChange={(e) => setOwner(e.target.value)} placeholder="All salespeople" options={sales.map((u: any) => ({ value: u.id, label: u.full_name }))} />
         )}
+      </div>
+      <div className="mb-4">
+        <CampaignCards from={range[0]} to={range[1]} owner={owner} />
       </div>
       <ErrorBox error={error} />
       {loading && !d ? (

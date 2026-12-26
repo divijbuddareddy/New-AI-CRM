@@ -5,9 +5,10 @@ import { Db } from '../../db/db';
 import { AuthUser, CurrentUser, RequirePerm } from '../../common/auth';
 import { P } from '../../common/permissions';
 import { pageParams, parse } from '../../common/http';
-import { uuid } from '../../common/util';
+import { normalizeEmail, normalizePhone, uuid } from '../../common/util';
 import { ActivitiesService } from '../activities/activities.service';
 import { LeadsService } from './leads.service';
+import { CAMPAIGN_SOURCES, advanceLeadStage } from '../sales/pipeline';
 
 @ApiTags('leads')
 @Controller('leads')
@@ -123,6 +124,49 @@ export class LeadsController {
 export class IntakeController {
   constructor(private leads: LeadsService, private db: Db) {}
 
+  /**
+   * Automatic feed for one campaign channel. Point the campaign tool (or Zapier/Make/n8n) here with an
+   * API key. Sending the same person again updates their lead instead of creating another.
+   */
+  @Post('campaigns/:channel')
+  @RequirePerm(P.LEAD_INTAKE)
+  async campaign(@CurrentUser() u: AuthUser, @Param('channel') channel: string, @Body() body: any) {
+    const source = parse(z.object({ channel: z.enum(CAMPAIGN_SOURCES) }), { channel }).channel;
+    const b = parse(
+      z.object({
+        full_name: z.string().min(2).max(160),
+        email: z.string().max(200).nullable().optional(),
+        phone: z.string().max(40).nullable().optional(),
+        company_name: z.string().max(200).nullable().optional(),
+        message: z.string().max(10000).nullable().optional(),
+        interested: z.boolean().optional(),
+        consent: z.boolean().optional(),
+      }),
+      body,
+    );
+    const email = b.email ? normalizeEmail(b.email) : null;
+    const phone = b.phone ? normalizePhone(b.phone) : null;
+    const existing = await this.db.one<any>(
+      `SELECT id FROM leads WHERE campaign_source = ? AND merged_into_id IS NULL AND archived_at IS NULL
+          AND (email_normalized = ? OR phone_normalized = ?) ORDER BY created_at DESC LIMIT 1`,
+      [source, email, phone],
+    );
+    const id: string =
+      existing?.id ??
+      (
+        await this.leads.create(
+          u,
+          {
+            full_name: b.full_name, email: b.email, phone: b.phone, company_name: b.company_name, message: b.message,
+            campaign_source: source, consent_status: b.consent ? 'opt_in' : 'unknown',
+          },
+          { via: 'intake' },
+        )
+      ).id;
+    if (b.interested) await advanceLeadStage(this.db, id, 'interested');
+    return { id, created: !existing };
+  }
+
   @Post('leads')
   @RequirePerm(P.LEAD_INTAKE)
   async intake(@CurrentUser() u: AuthUser, @Body() body: any) {
@@ -135,6 +179,7 @@ export class IntakeController {
         message: z.string().max(10000).nullable().optional(),
         source: z.string().max(60).optional(),
         campaign: z.string().max(120).optional(),
+        campaign_source: z.enum(['email', 'whatsapp', 'linkedin']).optional(),
         service: z.string().max(120).optional(),
         source_detail: z.string().max(300).optional(),
         consent: z.boolean().optional(),
@@ -156,6 +201,7 @@ export class IntakeController {
         source_id: source?.id ?? null,
         service_category_id: service?.id ?? null,
         campaign_id: campaign?.id ?? null,
+        campaign_source: b.campaign_source ?? null,
         source_detail: [b.source_detail, b.utm ? JSON.stringify(b.utm) : null].filter(Boolean).join(' ') || null,
         consent_status: b.consent ? 'opt_in' : 'unknown',
       },

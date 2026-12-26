@@ -33,6 +33,8 @@ import { AiToolbox } from './modules/ai/ai.tools';
 import { AiService } from './modules/ai/ai.service';
 import { AiController } from './modules/ai/ai.controller';
 import { MigrationController } from './migration/migration.controller';
+import { SalesService } from './modules/sales/sales.service';
+import { SalesController } from './modules/sales/sales.controller';
 
 @Controller('health')
 class HealthController {
@@ -59,13 +61,13 @@ export class AppModule {
         HealthController, AuthController, NotificationsController, UsersController, ConfigController,
         LeadsController, IntakeController, SavedViewsController, DealsController, ContactsController, TasksController,
         AutomationController, DashboardController, ReportsController, TargetsController, ImportsController,
-        IntegrationsController, WebhooksController, FilesController, AiController, MigrationController,
+        IntegrationsController, WebhooksController, FilesController, AiController, MigrationController, SalesController,
       ],
       providers: [
         { provide: Db, useValue: db },
         EventsService, JobsService, SettingsService, WorkerService, NotificationsService,
         ActivitiesService, LeadsService, DealsService, AutomationService, DashboardService, IntegrationsService,
-        AiToolbox, AiService,
+        AiToolbox, AiService, SalesService,
         { provide: APP_GUARD, useClass: AuthGuard },
         { provide: APP_INTERCEPTOR, useClass: EnvelopeInterceptor },
         { provide: APP_FILTER, useClass: AllExceptionsFilter },

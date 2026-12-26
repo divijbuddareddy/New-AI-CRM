@@ -5,6 +5,7 @@ import { useApi, useSession } from '@/lib/session';
 import { label } from '@/lib/format';
 import { Badge, Button, Card, ErrorBox, Field, Input, Modal, PageHeader, Select, Spinner, Table, Tabs, Textarea, useFlash } from '@/components/ui';
 import { JsonEditor } from '@/components/json-editor';
+import { ReminderSettings } from '@/components/sales';
 
 const TAXA: Array<[string, string, string]> = [
   ['service-categories', 'service_categories', 'Service categories'],
@@ -264,6 +265,7 @@ function Settings() {
   const value = (k: string) => (Array.isArray(data) ? data.find((s: any) => s.key === k)?.value : data[k]);
   return (
     <div className="grid gap-4 lg:grid-cols-2">
+      <ReminderSettings value={value('payment_reminders')} onSaved={reload} />
       {SETTING_KEYS.map((k) => (
         <Card key={k} title={label(k)}>
           <JsonEditor

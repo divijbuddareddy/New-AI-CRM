@@ -792,4 +792,60 @@ CREATE TABLE legacy_id_map (
 );
 `,
   },
+  {
+    id: '002_sales_enhancements',
+    sql: `
+ALTER TABLE leads ADD COLUMN campaign_source TEXT CHECK (campaign_source IN ('email','whatsapp','linkedin'));
+ALTER TABLE leads ADD COLUMN pipeline_stage TEXT NOT NULL DEFAULT 'new' CHECK (pipeline_stage IN ('new','interested','demo_done','proposal_sent','closed_won','closed_lost'));
+ALTER TABLE leads ADD COLUMN interested_at TIMESTAMPTZ;
+ALTER TABLE leads ADD COLUMN proposal_sent_at TIMESTAMPTZ;
+ALTER TABLE leads ADD COLUMN quoted_value NUMERIC(14,2);
+ALTER TABLE leads ADD COLUMN closed_value NUMERIC(14,2);
+ALTER TABLE leads ADD COLUMN payment_status TEXT NOT NULL DEFAULT 'not_applicable' CHECK (payment_status IN ('not_applicable','pending','paid'));
+ALTER TABLE leads ADD COLUMN payment_link TEXT;
+ALTER TABLE leads ADD COLUMN paid_at TIMESTAMPTZ;
+CREATE INDEX leads_campaign_source_idx ON leads (campaign_source, created_at);
+CREATE INDEX leads_pipeline_stage_idx ON leads (pipeline_stage);
+CREATE TABLE payment_reminder_logs (
+  id UUID PRIMARY KEY,
+  lead_id UUID NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  attempt_no INT NOT NULL,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  recipient_email TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('sending','sent','failed')),
+  error TEXT,
+  next_scheduled_at TIMESTAMPTZ,
+  UNIQUE (lead_id, attempt_no)
+);
+UPDATE leads SET pipeline_stage = 'interested', interested_at = updated_at WHERE lifecycle_status IN ('qualified','converted');
+UPDATE leads SET pipeline_stage = 'proposal_sent', proposal_sent_at = d.stage_entered_at, quoted_value = d.amount, payment_status = 'pending'
+  FROM deals d, deal_stages s WHERE d.id = leads.converted_deal_id AND s.id = d.stage_id AND d.outcome = 'open' AND s.slug IN ('proposal_sent','negotiation','verbal_commitment');
+UPDATE leads SET pipeline_stage = 'closed_won', quoted_value = d.amount, closed_value = d.final_value, payment_status = 'pending'
+  FROM deals d WHERE d.id = leads.converted_deal_id AND d.outcome = 'won';
+UPDATE leads SET pipeline_stage = 'closed_lost' FROM deals d WHERE d.id = leads.converted_deal_id AND d.outcome = 'lost';
+UPDATE leads SET pipeline_stage = 'closed_lost' WHERE lifecycle_status = 'disqualified';
+`,
+  },
+  {
+    id: '003_demo_meetings_lead_actions',
+    sql: `
+CREATE TABLE demo_meetings (
+  id UUID PRIMARY KEY,
+  lead_id UUID NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+  meeting_datetime TIMESTAMPTZ NOT NULL,
+  notes TEXT NOT NULL,
+  source TEXT NOT NULL DEFAULT 'manual' CHECK (source IN ('manual','zoom')),
+  created_by UUID REFERENCES users(id),
+  created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX demo_meetings_lead_idx ON demo_meetings (lead_id, meeting_datetime);
+INSERT INTO demo_meetings (id, lead_id, meeting_datetime, notes, source, created_by, created_at)
+  SELECT id, reference_id, occurred_at, COALESCE(body, ''), 'manual', actor_id, created_at FROM activities WHERE reference_type = 'lead' AND meta->>'demo' = 'true';
+CREATE VIEW lead_actions AS
+  SELECT t.id, l.id AS lead_id, t.subject AS next_action_step, t.owner_id AS action_owner_id, t.due_at AS due_date,
+         CASE t.status WHEN 'done' THEN 'completed' ELSE 'open' END AS status, t.created_at
+    FROM tasks t JOIN leads l ON (t.reference_type = 'lead' AND t.reference_id = l.id) OR (t.reference_type = 'deal' AND t.reference_id = l.converted_deal_id)
+   WHERE t.status <> 'cancelled';
+`,
+  },
 ];

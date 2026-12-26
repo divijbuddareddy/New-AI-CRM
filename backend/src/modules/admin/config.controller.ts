@@ -294,6 +294,13 @@ function validateSetting(key: string, value: any) {
       features: z.record(z.boolean()),
     }),
     communication: z.object({ rate_limit_per_minute: z.number().int().min(1).max(1000) }),
+    payment_reminders: z.object({
+      enabled: z.boolean(),
+      interval_days: z.number().int().min(1).max(90),
+      max_reminders: z.number().int().min(1).max(50),
+      subject: z.string().min(3).max(200),
+      body: z.string().min(10).max(5000).refine((t) => t.includes('{{payment_link}}'), 'The message must include {{payment_link}}'),
+    }),
   };
   const v = parse(schemas[key], value);
   if (key === 'working_hours' || key === 'company') {

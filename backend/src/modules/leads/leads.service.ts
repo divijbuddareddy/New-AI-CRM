@@ -10,6 +10,7 @@ import { EVENTS, EventsService, diff } from '../../core/events.service';
 import { SettingsService } from '../../core/settings.service';
 import { ActivitiesService } from '../activities/activities.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { CAMPAIGN_SOURCES, OPEN_PIPELINE_STAGES, advanceLeadStage, reopenedStage, setLeadStage, syncLeadFromDeal } from '../sales/pipeline';
 
 export const ACTIVE_STATUSES = ['new', 'attempting_contact', 'connected', 'qualified', 'nurture'];
 export const LIFECYCLE = ['new', 'attempting_contact', 'connected', 'qualified', 'nurture', 'disqualified', 'converted'] as const;
@@ -44,6 +45,7 @@ export const leadInput = z.object({
   organization_id: z.string().uuid().nullable().optional(),
   source_id: z.string().uuid().nullable().optional(),
   campaign_id: z.string().uuid().nullable().optional(),
+  campaign_source: z.enum(CAMPAIGN_SOURCES).nullable().optional(),
   source_detail: z.string().max(300).nullable().optional(),
   channel: z.string().max(40).nullable().optional(),
   service_category_id: z.string().uuid().nullable().optional(),
@@ -127,6 +129,24 @@ export class LeadsService {
     if (q.team_id) w.add('l.owner_id IN (SELECT user_id FROM team_memberships WHERE team_id = ? AND ended_at IS NULL)', q.team_id);
     w.addIf(q.source_id, 'l.source_id = ANY(?::uuid[])', String(q.source_id ?? '').split(','));
     w.addIf(q.campaign_id, 'l.campaign_id = ?', q.campaign_id);
+    w.addIf(q.campaign_source, 'l.campaign_source = ?', q.campaign_source);
+    w.addIf(q.pipeline_stage, 'l.pipeline_stage = ANY(?::text[])', String(q.pipeline_stage ?? '').split(','));
+    w.addIf(q.interested === '1', 'l.interested_at IS NOT NULL');
+    w.addIf(q.proposal_sent === '1', 'l.proposal_sent_at IS NOT NULL');
+    w.addIf(q.payment_status, 'l.payment_status = ?', q.payment_status);
+    // Next actions are open tasks on the lead, or on its deal once converted.
+    const openAction = `SELECT 1 FROM tasks t WHERE t.status = 'open' AND ((t.reference_type = 'lead' AND t.reference_id = l.id) OR (t.reference_type = 'deal' AND t.reference_id = l.converted_deal_id))`;
+    const actionOwner = q.action_owner_id === 'me' ? user.id : q.action_owner_id;
+    const dueDays = q.due_within_days !== undefined && q.due_within_days !== '' ? Number(q.due_within_days) : null;
+    if (actionOwner || dueDays !== null) {
+      const until = dueDays !== null ? dateRangeUtc(today, localDate(new Date(now.getTime() + dueDays * 86400000), tz), tz).end : null;
+      w.add(
+        `l.pipeline_stage = ANY(?::text[]) AND l.lifecycle_status <> 'disqualified' AND EXISTS (${openAction}${actionOwner ? ' AND t.owner_id = ?' : ''}${until ? ' AND t.due_at < ?' : ''})`,
+        OPEN_PIPELINE_STAGES,
+        ...(actionOwner ? [actionOwner] : []),
+        ...(until ? [until] : []),
+      );
+    }
     w.addIf(q.service_id, '(l.service_category_id = ? OR l.secondary_service_id = ?)', q.service_id, q.service_id);
     w.addIf(q.priority, 'l.priority = ANY(?::text[])', String(q.priority ?? '').split(','));
     w.addIf(q.region, 'l.region ILIKE ?', `%${q.region}%`);
@@ -174,7 +194,8 @@ export class LeadsService {
     status: 'l.lifecycle_status',
     owner: 'owner_name',
     last_activity: 'l.last_activity_at',
-    next_action: 'l.next_action_at',
+    next_action: 'na.due_at',
+    action_owner: 'na.owner_name',
     priority: `array_position(ARRAY['urgent','high','medium','low'], l.priority)`,
   };
 
@@ -182,9 +203,12 @@ export class LeadsService {
     const w = this.filter(user, q);
     const sortKey = LeadsService.SORTS[String(q.sort ?? 'created').replace(/^-/, '')] ?? 'l.created_at';
     const dir = String(q.sort ?? '-created').startsWith('-') || !q.sort ? 'DESC' : 'ASC';
+    // When filtering by action owner, show that person's action rather than the earliest one overall.
+    const actionOwner = q.action_owner_id === 'me' ? user.id : q.action_owner_id;
     const items = await this.db.query(
       `SELECT l.*, u.full_name AS owner_name, s.name AS source_name, sc.name AS service_name, c.name AS campaign_name,
          EXTRACT(EPOCH FROM (now() - l.created_at))::int / 86400 AS age_days,
+         na.subject AS action_step, na.due_at AS action_due_at, na.owner_name AS action_owner_name,
          (l.lifecycle_status = ANY(?::text[]) AND l.next_action_at IS NULL AND COALESCE(l.next_action_exception, '') = '') AS missing_next_action,
          (l.lifecycle_status = ANY(?::text[]) AND l.next_action_at < now()) AS next_action_overdue,
          COALESCE((SELECT json_agg(json_build_object('id', t.id, 'name', t.name, 'color', t.color)) FROM lead_tags lt JOIN tags t ON t.id = lt.tag_id WHERE lt.lead_id = l.id), '[]') AS tags
@@ -193,12 +217,17 @@ export class LeadsService {
        LEFT JOIN lead_sources s ON s.id = l.source_id
        LEFT JOIN service_categories sc ON sc.id = l.service_category_id
        LEFT JOIN campaigns c ON c.id = l.campaign_id
+       LEFT JOIN LATERAL (SELECT t.subject, t.due_at, tu.full_name AS owner_name FROM tasks t LEFT JOIN users tu ON tu.id = t.owner_id
+          WHERE t.status = 'open' AND ((t.reference_type = 'lead' AND t.reference_id = l.id) OR (t.reference_type = 'deal' AND t.reference_id = l.converted_deal_id))
+          ${actionOwner ? 'AND t.owner_id = ?' : ''}
+          ORDER BY t.due_at ASC NULLS LAST, t.created_at LIMIT 1) na ON TRUE
        WHERE ${w.sql}
        ORDER BY ${sortKey} ${dir} NULLS LAST, l.id LIMIT ? OFFSET ?`,
-      [ACTIVE_STATUSES, ACTIVE_STATUSES, ...w.params, pageSize, (page - 1) * pageSize],
+      [ACTIVE_STATUSES, ACTIVE_STATUSES, ...(actionOwner ? [actionOwner] : []), ...w.params, pageSize, (page - 1) * pageSize],
     );
     const total = await this.count(user, q);
-    return { items, page, page_size: pageSize, total };
+    const fin = can(user, P.DEAL_FINANCIALS);
+    return { items: fin ? items : items.map((l: any) => ({ ...l, quoted_value: null, closed_value: null, payment_link: null })), page, page_size: pageSize, total };
   }
 
   async count(user: AuthUser, q: any): Promise<number> {
@@ -233,8 +262,16 @@ export class LeadsService {
     const revenueRefs = lead.organization_id
       ? await this.db.query('SELECT id, doc_type, external_system, external_record_id, amount, currency, verification_status FROM external_revenue_references WHERE organization_id = ?', [lead.organization_id])
       : [];
+    const openActions = await this.db.query(
+      `SELECT t.id, t.subject, t.due_at, t.owner_id, u.full_name AS owner_name FROM tasks t LEFT JOIN users u ON u.id = t.owner_id
+        WHERE t.status = 'open' AND ((t.reference_type = 'lead' AND t.reference_id = ?) OR (t.reference_type = 'deal' AND t.reference_id = ?))
+        ORDER BY t.due_at ASC NULLS LAST, t.created_at`,
+      [id, lead.converted_deal_id],
+    );
     return {
       ...lead,
+      ...(can(user, P.DEAL_FINANCIALS) ? {} : { quoted_value: null, closed_value: null, payment_link: null }),
+      open_actions: openActions,
       owner,
       source,
       service,
@@ -337,6 +374,9 @@ export class LeadsService {
     const phoneNorm = b.phone ? normalizePhone(b.phone) : null;
     if (b.phone && !phoneNorm) throw unprocessable('Validation failed', [{ field: 'phone', message: 'Invalid phone number' }]);
     if (!b.email && !b.phone) throw unprocessable('Validation failed', [{ field: 'email', message: 'Provide at least an email or a phone number' }]);
+    if ((opts.via === 'ui' || opts.via === 'import') && !b.campaign_source) {
+      throw unprocessable('Validation failed', [{ field: 'campaign_source', message: 'Select the campaign channel' }]);
+    }
     if (b.owner_id) {
       if (user.via !== 'system' && b.owner_id !== user.id) requirePerm(user, P.LEAD_ASSIGN);
       if (user.via !== 'system') assertCanSeeOwner(user, b.owner_id);
@@ -359,12 +399,12 @@ export class LeadsService {
     return this.db.tx(async () => {
       await this.db.query(
         `INSERT INTO leads (id, full_name, email, email_normalized, phone_raw, phone_normalized, company_name, company_normalized, designation,
-           organization_id, source_id, campaign_id, source_detail, channel, service_category_id, secondary_service_id, owner_id, priority, rating,
+           organization_id, source_id, campaign_id, campaign_source, source_detail, channel, service_category_id, secondary_service_id, owner_id, priority, rating,
            region, consent_status, message, qualification, created_by, updated_by)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           id, b.full_name, b.email ?? null, emailNorm, b.phone ?? null, phoneNorm, b.company_name ?? null, normalizeOrg(b.company_name), b.designation ?? null,
-          b.organization_id ?? null, b.source_id ?? null, b.campaign_id ?? null, b.source_detail ?? null, b.channel ?? null,
+          b.organization_id ?? null, b.source_id ?? null, b.campaign_id ?? null, b.campaign_source ?? null, b.source_detail ?? null, b.channel ?? null,
           b.service_category_id ?? null, b.secondary_service_id ?? null, ownerId, b.priority ?? 'medium', b.rating ?? null,
           b.region ?? null, b.consent_status ?? 'unknown', b.message ?? null, b.qualification ?? {},
           user.via === 'system' ? null : user.id, user.via === 'system' ? null : user.id,
@@ -587,6 +627,9 @@ export class LeadsService {
         await this.db.query(`UPDATE tasks SET status = 'cancelled', updated_at = now() WHERE reference_type = 'lead' AND reference_id = ? AND status = 'open'`, [id]);
         await this.activities.refreshNextAction('lead', id);
       }
+      if (b.status === 'qualified') await advanceLeadStage(this.db, id, 'interested');
+      if (b.status === 'disqualified') await setLeadStage(this.db, id, 'closed_lost');
+      else if (from === 'disqualified') await setLeadStage(this.db, id, await reopenedStage(this.db, id));
       await this.activities.insertActivity(user, {
         activity_type: 'status_change',
         direction: 'internal',
@@ -701,6 +744,7 @@ export class LeadsService {
         [dealId, contactId, orgId, user.id, id],
       );
       await this.activities.refreshNextAction('deal', dealId);
+      await syncLeadFromDeal(this.db, dealId);
       await this.activities.insertActivity(user, {
         activity_type: 'status_change',
         direction: 'internal',
@@ -736,7 +780,7 @@ export class LeadsService {
     if (dup.lifecycle_status === 'converted' && survivor.lifecycle_status === 'converted') throw badRequest('Both leads are converted; merge the deals/contacts instead');
     return this.db.tx(async () => {
       await this.db.query('INSERT INTO lead_merges (id, survivor_id, merged_id, merged_by, snapshot) VALUES (?, ?, ?, ?, ?)', [uuid(), survivorId, dup.id, user.id, dup]);
-      const fill = ['email', 'email_normalized', 'phone_raw', 'phone_normalized', 'company_name', 'company_normalized', 'designation', 'organization_id', 'source_id', 'campaign_id', 'service_category_id', 'region', 'message'];
+      const fill = ['email', 'email_normalized', 'phone_raw', 'phone_normalized', 'company_name', 'company_normalized', 'designation', 'organization_id', 'source_id', 'campaign_id', 'campaign_source', 'service_category_id', 'region', 'message', 'quoted_value', 'closed_value', 'payment_link', 'interested_at', 'proposal_sent_at'];
       const sets = fill.map((f) => `${f} = COALESCE(${f}, ?)`).join(', ');
       await this.db.query(`UPDATE leads SET ${sets}, qualification = ?::jsonb || qualification, version = version + 1, updated_at = now() WHERE id = ?`, [
         ...fill.map((f) => dup[f]),
@@ -746,6 +790,7 @@ export class LeadsService {
       await this.db.query(`UPDATE activities SET reference_id = ? WHERE reference_type = 'lead' AND reference_id = ?`, [survivorId, dup.id]);
       await this.db.query(`UPDATE tasks SET reference_id = ? WHERE reference_type = 'lead' AND reference_id = ?`, [survivorId, dup.id]);
       await this.db.query(`UPDATE deals SET lead_id = ? WHERE lead_id = ?`, [survivorId, dup.id]);
+      await this.db.query(`UPDATE demo_meetings SET lead_id = ? WHERE lead_id = ?`, [survivorId, dup.id]);
       await this.db.query(`INSERT INTO lead_tags (lead_id, tag_id) SELECT ?, tag_id FROM lead_tags WHERE lead_id = ? ON CONFLICT DO NOTHING`, [survivorId, dup.id]);
       await this.db.query(`UPDATE leads SET merged_into_id = ?, archived_at = now(), updated_at = now() WHERE id = ?`, [survivorId, dup.id]);
       await this.db.query(`UPDATE leads SET duplicate_reviewed_at = now() WHERE id = ?`, [survivorId]);

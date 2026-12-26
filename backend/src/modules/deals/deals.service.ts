@@ -9,6 +9,7 @@ import { addDays, dateRangeUtc, localDate, uuid } from '../../common/util';
 import { EVENTS, EventsService, diff } from '../../core/events.service';
 import { SettingsService } from '../../core/settings.service';
 import { ActivitiesService } from '../activities/activities.service';
+import { syncLeadFromDeal } from '../sales/pipeline';
 
 export const FINANCIAL_FIELDS = ['amount', 'final_value', 'recurring_value'];
 
@@ -352,6 +353,7 @@ export class DealsService {
         );
       }
       await this.recordStageChange(user, deal, target, b.reason ?? null);
+      await syncLeadFromDeal(this.db, id);
       await this.events.emit(EVENTS.DEAL_STAGE_CHANGED, 'deal', id, { deal_id: id, from_stage_id: deal.stage_id, to_stage_id: target.id }, user);
       return this.mask(user, await this.db.one('SELECT * FROM deals WHERE id = ?', [id]));
     });
@@ -425,6 +427,7 @@ export class DealsService {
         win_evidence_ref: b.win_evidence_ref ?? null,
         handover_notes: b.handover_notes ?? null,
       });
+      await syncLeadFromDeal(this.db, id);
       if (deal.organization_id) await this.db.query('UPDATE organizations SET is_customer = TRUE WHERE id = ?', [deal.organization_id]);
       await this.db.query(`UPDATE tasks SET status = 'cancelled' WHERE reference_type = 'deal' AND reference_id = ? AND status = 'open' AND source = 'automation'`, [id]);
       await this.activities.refreshNextAction('deal', id);
@@ -463,6 +466,7 @@ export class DealsService {
         loss_notes: b.loss_notes ?? null,
         competitor: b.competitor ?? deal.competitor,
       });
+      await syncLeadFromDeal(this.db, id);
       await this.db.query(`UPDATE tasks SET status = 'cancelled', updated_at = now() WHERE reference_type = 'deal' AND reference_id = ? AND status = 'open'`, [id]);
       await this.activities.refreshNextAction('deal', id);
       await this.events.emit(EVENTS.DEAL_LOST, 'deal', id, { deal_id: id, loss_reason: b.loss_reason, owner_id: deal.owner_id }, user);
@@ -488,6 +492,7 @@ export class DealsService {
       await this.recordStageChange(user, deal, stage, `Reopened: ${b.reason}`, {
         outcome: 'open', closed_at: null, final_value: null, loss_reason: null, loss_notes: null, win_evidence: null, win_evidence_ref: null,
       });
+      await syncLeadFromDeal(this.db, id);
       await this.events.emit(EVENTS.DEAL_REOPENED, 'deal', id, { deal_id: id, previous_outcome: deal.outcome, reason: b.reason }, user);
       return this.mask(user, await this.db.one('SELECT * FROM deals WHERE id = ?', [id]));
     });
@@ -620,6 +625,7 @@ export class DealsService {
             reference_id: p.deal_id,
             meta: { proposal_id: proposalId },
           });
+          await syncLeadFromDeal(this.db, p.deal_id, p.amount);
           await this.events.emit(EVENTS.PROPOSAL_SENT, 'proposal', proposalId, { proposal_id: proposalId, deal_id: p.deal_id, follow_up_at: follow }, user);
           break;
         }

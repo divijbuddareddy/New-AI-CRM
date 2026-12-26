@@ -5,6 +5,7 @@ export const LEAD_FIELDS_FOR_IMPORT = [
   { key: 'company_name', label: 'Company', required: false, aliases: ['company', 'organisation', 'organization', 'companyname', 'business'] },
   { key: 'designation', label: 'Designation', required: false, aliases: ['designation', 'title', 'jobtitle', 'role'] },
   { key: 'source', label: 'Source (slug or name)', required: false, aliases: ['source', 'leadsource', 'channel'] },
+  { key: 'campaign_source', label: 'Campaign channel (email/whatsapp/linkedin)', required: true, aliases: ['campaignsource', 'campaignchannel'] },
   { key: 'campaign', label: 'Campaign', required: false, aliases: ['campaign', 'utmcampaign'] },
   { key: 'service', label: 'Service category', required: false, aliases: ['service', 'serviceinterest', 'product', 'interest'] },
   { key: 'owner_email', label: 'Owner email', required: false, aliases: ['owner', 'owneremail', 'leadowner', 'assignedto'] },

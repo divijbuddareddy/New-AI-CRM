@@ -1,0 +1,157 @@
+/** Sales enhancements PRD: campaign dashboard, proposal values, next actions, demo logs, payment reminders. */
+import { after, before, describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import request from 'supertest';
+import { INestApplication } from '@nestjs/common';
+import { createApp } from '../app.module';
+import { Db } from '../db/db';
+import { SalesService } from '../modules/sales/sales.service';
+import { SettingsService } from '../core/settings.service';
+import { uuid } from '../common/util';
+
+let app: INestApplication;
+let db: Db;
+const tokens: Record<string, string> = {};
+const uid: Record<string, string> = {};
+let n = 0;
+
+const call = (who: string, method: 'get' | 'post' | 'patch' | 'put', path: string, body?: any) => {
+  const r = request(app.getHttpServer())[method]('/api/v1' + path).set('Authorization', `Bearer ${tokens[who]}`);
+  return body === undefined ? r : r.send(body);
+};
+async function ok(p: request.Test, status = 200) {
+  const r = await p;
+  assert.equal(r.status, status, JSON.stringify(r.body).slice(0, 600));
+  return r.body.data;
+}
+const newLead = (who: string, extra: any = {}) => {
+  n++;
+  return ok(call(who, 'post', '/leads', { campaign_source: 'email', full_name: `Sales Lead ${n}`, email: `s${n}@sales.test`, phone: `+9196000${String(10000 + n)}`, ...extra }), 201);
+};
+const card = async (who: string, channel: string) => (await ok(call(who, 'get', '/dashboard/campaigns'))).channels.find((c: any) => c.channel === channel);
+
+before(async () => {
+  ({ app, db } = await createApp({ memory: true, demo: true, sampleData: false, worker: 'none', logger: false }));
+  for (const who of ['founder', 'swedha', 'rahul', 'ops']) {
+    const r = await request(app.getHttpServer()).post('/api/v1/auth/login').send({ email: `${who}@crm.local`, password: 'Password@123' });
+    tokens[who] = r.body.data.access_token;
+    uid[who] = r.body.data.user.id;
+  }
+});
+after(async () => {
+  await app?.close();
+  await db?.close();
+});
+
+describe('Campaign dashboard and proposal values', () => {
+  it('counts each channel separately and keeps quoted and closed values apart', async () => {
+    const a = await newLead('swedha', { campaign_source: 'email' });
+    await newLead('swedha', { campaign_source: 'whatsapp' });
+    const missing = await call('swedha', 'patch', `/leads/${a.id}/sales`, { pipeline_stage: 'proposal_sent' });
+    assert.equal(missing.status, 422);
+    const sent = await ok(call('swedha', 'patch', `/leads/${a.id}/sales`, { pipeline_stage: 'proposal_sent', quoted_value: 100000 }));
+    assert.equal(sent.payment_status, 'pending');
+    const won = await ok(call('swedha', 'patch', `/leads/${a.id}/sales`, { pipeline_stage: 'closed_won', closed_value: 90000 }));
+    assert.equal(won.quoted_value, 100000);
+    assert.equal(won.closed_value, 90000);
+    const email = await card('founder', 'email');
+    assert.deepEqual([email.total, email.interested, email.proposals_sent, email.closed_value], [1, 1, 1, 90000]);
+    const wa = await card('founder', 'whatsapp');
+    assert.deepEqual([wa.total, wa.interested, wa.proposals_sent], [1, 0, 0]);
+    assert.equal((await card('founder', 'linkedin')).total, 0);
+    assert.equal((await ok(call('founder', 'get', '/leads?campaign_source=email&proposal_sent=1'))).total, 1);
+    // No financial permission: values hidden.
+    assert.equal((await ok(call('ops', 'get', `/leads/${a.id}`))).quoted_value, null);
+  });
+
+  it('a converted lead follows its deal', async () => {
+    const l = await newLead('swedha', { campaign_source: 'linkedin' });
+    const c = await ok(call('founder', 'post', `/leads/${l.id}/convert`, { allow_unqualified: true, amount: 50000 }));
+    const blocked = await call('swedha', 'patch', `/leads/${l.id}/sales`, { pipeline_stage: 'demo_done' });
+    assert.equal(blocked.status, 400);
+    const p = await ok(call('founder', 'post', `/deals/${c.deal.id}/proposals`, { title: 'Quote', amount: 65000 }), 201);
+    await ok(call('founder', 'post', `/proposals/${p.id}/actions`, { action: 'send' }));
+    let lead = await ok(call('swedha', 'get', `/leads/${l.id}`));
+    assert.deepEqual([lead.pipeline_stage, lead.quoted_value, lead.payment_status], ['proposal_sent', 65000, 'pending']);
+    await ok(call('founder', 'post', `/deals/${c.deal.id}/won`, { confirm: true, final_value: 60000, win_evidence: 'Purchase order' }));
+    lead = await ok(call('swedha', 'get', `/leads/${l.id}`));
+    assert.deepEqual([lead.pipeline_stage, lead.quoted_value, lead.closed_value], ['closed_won', 65000, 60000]);
+  });
+});
+
+describe('Next actions and demo logs', () => {
+  it('assigns an action to a teammate, computes the date and filters by owner and due date', async () => {
+    const l = await newLead('swedha');
+    await ok(call('swedha', 'put', `/leads/${l.id}/next-action`, { step: 'Call back', owner_id: uid.rahul, due_in_days: 3 }));
+    const seen = await ok(call('rahul', 'get', `/leads/${l.id}`));
+    const action = seen.open_actions.find((a: any) => a.subject === 'Call back');
+    assert.equal(action.owner_id, uid.rahul);
+    const row = await db.one<any>('SELECT * FROM lead_actions WHERE id = ?', [action.id]);
+    assert.deepEqual([row!.lead_id, row!.next_action_step, row!.action_owner_id, row!.status], [l.id, 'Call back', uid.rahul, 'open']);
+    assert.ok(Math.abs(new Date(action.due_at).getTime() - Date.now() - 3 * 86400000) < 86400000);
+    const mine = await ok(call('rahul', 'get', '/leads?action_owner_id=me&due_within_days=7&sort=next_action'));
+    assert.deepEqual(mine.items.map((i: any) => i.id), [l.id]);
+    assert.deepEqual([mine.items[0].action_owner_name, mine.items[0].action_step], ['Rahul', 'Call back']);
+    await ok(call('swedha', 'put', `/leads/${l.id}/next-action`, { task_id: action.id, step: 'Send deck', owner_id: uid.swedha, due_date: '2030-01-05' }));
+    const after_ = await ok(call('swedha', 'get', `/leads/${l.id}`));
+    assert.equal(after_.open_actions.find((a: any) => a.id === action.id).subject, 'Send deck');
+    await ok(call('swedha', 'get', '/leads?sort=action_owner'));
+  });
+
+  it('logs a demo and moves the lead to demo done', async () => {
+    const l = await newLead('swedha');
+    const future = await call('swedha', 'post', `/leads/${l.id}/demo-meetings`, { meeting_datetime: new Date(Date.now() + 86400000).toISOString(), notes: 'x y' });
+    assert.equal(future.status, 422);
+    await ok(call('swedha', 'post', `/leads/${l.id}/demo-meetings`, { meeting_datetime: new Date().toISOString(), notes: 'Showed the product' }), 201);
+    const list = await ok(call('swedha', 'get', `/leads/${l.id}/demo-meetings`));
+    assert.deepEqual([list.length, list[0].source], [1, 'manual']);
+    assert.equal((await ok(call('swedha', 'get', `/leads/${l.id}`))).pipeline_stage, 'demo_done');
+  });
+});
+
+describe('Campaign feed and required channel', () => {
+  it('rejects a manual lead without a channel', async () => {
+    const r = await call('swedha', 'post', '/leads', { full_name: 'No Channel', email: 'nochannel@sales.test' });
+    assert.equal(r.status, 422);
+  });
+
+  it('creates a lead from a channel feed once and marks interest on the next call', async () => {
+    const key = await ok(call('founder', 'post', '/admin/api-keys', { name: 'LinkedIn tool', scopes: ['lead.intake', 'lead.create'] }), 201);
+    const send = (body: any) => request(app.getHttpServer()).post('/api/v1/intake/campaigns/linkedin').set('X-Api-Key', key.api_key).send(body);
+    const before = (await card('founder', 'linkedin')).total;
+    const first = await ok(send({ full_name: 'Feed Person', email: 'feed@sales.test' }), 201);
+    const second = await ok(send({ full_name: 'Feed Person', email: 'feed@sales.test', interested: true }), 201);
+    assert.deepEqual([first.created, second.created, second.id], [true, false, first.id]);
+    const after_ = await card('founder', 'linkedin');
+    assert.equal(after_.total, before + 1);
+    assert.equal((await ok(call('founder', 'get', `/leads/${first.id}`))).pipeline_stage, 'interested');
+  });
+});
+
+describe('Payment reminders', () => {
+  it('sends only when enabled and due, respects the cap and stops once paid', async () => {
+    const sales = app.get(SalesService);
+    const settings = app.get(SettingsService);
+    const l = await newLead('swedha');
+    await ok(call('swedha', 'patch', `/leads/${l.id}/sales`, { pipeline_stage: 'proposal_sent', quoted_value: 1000, payment_link: 'https://pay.example/abc' }));
+    const age = () => db.query(`UPDATE leads SET proposal_sent_at = now() - interval '10 days' WHERE id = ?`, [l.id]);
+    const ageLogs = () => db.query(`UPDATE payment_reminder_logs SET sent_at = now() - interval '10 days' WHERE lead_id = ?`, [l.id]);
+    await age();
+    assert.equal((await sales.sendDueReminders()).sent, 0, 'disabled by default');
+    const cfg = await settings.get('payment_reminders');
+    await ok(call('founder', 'put', '/config/settings/payment_reminders', { value: { ...cfg, enabled: true, max_reminders: 2 } }));
+    assert.equal((await sales.sendDueReminders()).sent, 0, 'no email connection');
+    await db.query(`INSERT INTO integration_connections (id, kind, provider, name) VALUES (?, 'email', 'console', 'Test mail')`, [uuid()]);
+    assert.equal((await sales.sendDueReminders()).sent, 1);
+    assert.equal((await sales.sendDueReminders()).sent, 0, 'not due again yet');
+    await ageLogs();
+    assert.equal((await sales.sendDueReminders()).sent, 1);
+    await ageLogs();
+    assert.equal((await sales.sendDueReminders()).sent, 0, 'capped');
+    await ok(call('founder', 'put', '/config/settings/payment_reminders', { value: { ...cfg, enabled: true, max_reminders: 5 } }));
+    await ok(call('swedha', 'patch', `/leads/${l.id}/sales`, { payment_status: 'paid' }));
+    assert.equal((await sales.sendDueReminders()).sent, 0, 'paid');
+    const log = await ok(call('swedha', 'get', `/leads/${l.id}/payment-reminders`));
+    assert.equal(log.items.length, 2);
+  });
+});
