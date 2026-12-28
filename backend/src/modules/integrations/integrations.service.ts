@@ -12,6 +12,7 @@ import { SettingsService } from '../../core/settings.service';
 import { ActivitiesService } from '../activities/activities.service';
 import { AutomationService } from '../automation/automation.service';
 import { LeadsService } from '../leads/leads.service';
+import { advanceLeadStage } from '../sales/pipeline';
 import { NotificationsService } from '../notifications/notifications.service';
 import { ACCOUNTING_PROVIDERS, MESSAGE_PROVIDERS, PROVIDER_CATALOGUE, salesblinkContacts, salesblinkDaily } from './providers';
 
@@ -292,7 +293,9 @@ export class IntegrationsService {
       if (item.kind === 'status') return { status: item.status.status };
       const m = item.message;
       const phone = normalizePhone('+' + m.from);
-      const text = m.text?.body ?? m.button?.text ?? `[${m.type}]`;
+      // Template buttons arrive as `button`, in-chat reply buttons and lists as `interactive`.
+      const choice = m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title;
+      const text = m.text?.body ?? choice ?? `[${m.type}]`;
       let ref = await this.matchByPhone(phone);
       if (!ref) {
         const profileName = item.contacts?.[0]?.profile?.name ?? 'WhatsApp contact';
@@ -307,6 +310,8 @@ export class IntegrationsService {
         activity_type: 'whatsapp', direction: 'inbound', subject: 'WhatsApp message', body: text, reference_type: ref.type, reference_id: ref.id,
         provider: 'meta_whatsapp', provider_message_id: m.id, occurred_at: m.timestamp ? new Date(Number(m.timestamp) * 1000) : new Date(),
       });
+      // A tap on "Interested" (or typing just that) counts the lead as interested. "Not interested" does not.
+      if (ref.type === 'lead' && /^\W*(yes\W+)?((i\s*am|i'm|im)\s+)?interested\W*$/i.test(text)) await advanceLeadStage(this.db, ref.id, 'interested');
       if (/^\s*(stop|unsubscribe)\s*$/i.test(text)) await this.recordConsent(ref.type, ref.id, 'whatsapp', 'opt_out', 'whatsapp keyword');
       return { reference: ref };
     }

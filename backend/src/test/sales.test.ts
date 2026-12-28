@@ -7,7 +7,7 @@ import { createApp } from '../app.module';
 import { Db } from '../db/db';
 import { SalesService } from '../modules/sales/sales.service';
 import { SettingsService } from '../core/settings.service';
-import { uuid } from '../common/util';
+import { hmacSha256, uuid } from '../common/util';
 
 let app: INestApplication;
 let db: Db;
@@ -234,5 +234,23 @@ describe('Outreach lead import', () => {
     const lead = await db.one<any>(`SELECT id, full_name, company_name, campaign_source, pipeline_stage FROM leads WHERE email_normalized = 'new.person@x.test'`);
     assert.deepEqual([lead!.full_name, lead!.company_name, lead!.campaign_source, lead!.pipeline_stage], ['New Person', 'Acme', 'email', 'new']);
     assert.equal((await db.one<any>(`SELECT count(*)::int AS c FROM activities WHERE provider = 'salesblink' AND reference_id = ?`, [lead!.id]))!.c, 1);
+  });
+});
+
+describe('WhatsApp interest', () => {
+  it('counts a tap on Interested, once per person, and ignores Not interested', async () => {
+    await ok(call('founder', 'post', '/integrations', { kind: 'whatsapp', provider: 'meta_whatsapp', name: 'WA', secret: JSON.stringify({ app_secret: 'shh' }) }), 201);
+    let i = 0;
+    const receive = async (from: string, message: any) => {
+      const body = JSON.stringify({ entry: [{ changes: [{ value: { contacts: [{ profile: { name: 'Wa Person' } }], messages: [{ id: `wamid.${++i}`, from, ...message }] } }] }] });
+      const r = await request(app.getHttpServer()).post('/api/v1/webhooks/meta_whatsapp').set('Content-Type', 'application/json').set('X-Hub-Signature-256', 'sha256=' + hmacSha256('shh', body)).send(body);
+      assert.ok(r.status < 300, JSON.stringify(r.body));
+    };
+    const before = await card('founder', 'whatsapp');
+    await receive('919700000001', { type: 'button', button: { text: 'Interested' } });
+    await receive('919700000001', { type: 'interactive', interactive: { button_reply: { title: "I'm interested!" } } });
+    await receive('919700000002', { type: 'button', button: { text: 'Not interested' } });
+    const now = await card('founder', 'whatsapp');
+    assert.deepEqual([now.total - before.total, now.interested - before.interested], [2, 1]);
   });
 });
