@@ -9,6 +9,8 @@ const nextConfig: NextConfig = {
   reactStrictMode: true,
   outputFileTracingRoot: path.join(__dirname),
   poweredByHeader: false,
+  // Uploads pass through the proxy, which otherwise cuts them off at 10 MB (the API allows 20 MB).
+  experimental: { middlewareClientMaxBodySize: '25mb' },
   async rewrites() {
     return [{ source: '/api/v1/:path*', destination: `${API}/api/v1/:path*` }];
   },

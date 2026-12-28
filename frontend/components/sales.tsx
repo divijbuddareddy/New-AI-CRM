@@ -121,6 +121,7 @@ export function SalesCards({ lead, onDone }: { lead: any; onDone: (msg: string) 
       </Card>
 
       <DemoCard lead={lead} onDone={onDone} />
+      <FilesCard lead={lead} />
       {money && <ReminderCard lead={lead} />}
 
       {modal?.type === 'sales' && <SalesModal lead={lead} onClose={() => setModal(null)} onDone={() => finish('Pipeline updated')} />}
@@ -405,6 +406,62 @@ export function MeetingReminderSettings({ value, onSaved }: { value: any; onSave
         <Button variant="primary" type="submit" busy={s.busy}>Save</Button>
       </form>
       {node}
+    </Card>
+  );
+}
+
+/** Documents attached to a lead (proposals, briefs, screenshots). */
+function FilesCard({ lead }: { lead: any }) {
+  const { can } = useSession();
+  const { data, error, reload } = useApi<any[]>('/files', { entity_type: 'lead', entity_id: lead.id });
+  const [err, setErr] = useState<any>(null);
+  const [busy, setBusy] = useState(false);
+  async function upload(e: React.ChangeEvent<HTMLInputElement>) {
+    const input = e.target;
+    const file = input.files?.[0];
+    if (!file) return;
+    setErr(null);
+    setBusy(true);
+    try {
+      if (file.size > 20 * 1024 * 1024) throw new Error('Files can be at most 20 MB');
+      const form = new FormData();
+      form.append('entity_type', 'lead');
+      form.append('entity_id', lead.id);
+      form.append('file', file);
+      await api('/files', { form });
+      reload();
+    } catch (x) {
+      setErr(x);
+    } finally {
+      input.value = '';
+      setBusy(false);
+    }
+  }
+  const download = async (id: string) => {
+    setErr(null);
+    try {
+      window.location.assign((await api<any>(`/files/${id}/url`)).url);
+    } catch (x) {
+      setErr(x);
+    }
+  };
+  return (
+    <Card title="Files">
+      <ErrorBox error={err || error} />
+      {data?.length ? (
+        <ul className="mb-2 space-y-1">
+          {data.map((f: any) => (
+            <li key={f.id}>
+              <button type="button" className="break-all text-left text-brand-700 hover:underline" onClick={() => download(f.id)}>{f.filename}</button>
+              <span className="text-xs text-gray-500"> · {Math.max(1, Math.round(f.size_bytes / 1024))} KB · {f.uploaded_by_name ?? 'System'} · {dt(f.created_at)}</span>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="mb-2 text-gray-500">No files yet.</p>
+      )}
+      {can('file.upload') && <input type="file" aria-label="Upload a file" disabled={busy} onChange={upload} className="w-full text-sm" />}
+      {busy && <p className="mt-1 text-xs text-gray-500">Uploading…</p>}
     </Card>
   );
 }
