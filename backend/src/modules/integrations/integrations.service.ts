@@ -14,7 +14,7 @@ import { AutomationService } from '../automation/automation.service';
 import { LeadsService } from '../leads/leads.service';
 import { advanceLeadStage } from '../sales/pipeline';
 import { NotificationsService } from '../notifications/notifications.service';
-import { ACCOUNTING_PROVIDERS, MESSAGE_PROVIDERS, PROVIDER_CATALOGUE, salesblinkContacts, salesblinkDaily } from './providers';
+import { ACCOUNTING_PROVIDERS, MESSAGE_PROVIDERS, PROVIDER_CATALOGUE, raisedhandLeads, raisedhandReplies, salesblinkContacts, salesblinkDaily } from './providers';
 
 const connectionSchema = z.object({
   kind: z.enum(['email', 'whatsapp', 'telephony', 'accounting', 'webhook_out', 'web_form', 'calendar', 'delivery', 'outreach']),
@@ -122,7 +122,8 @@ export class IntegrationsService {
     if (!conn) throw notFound('Connection');
     try {
       if (conn.kind === 'outreach') {
-        const r = await this.syncOutreach(conn.id);
+        const r: any = await this.syncOutreach(conn.id);
+        if (conn.provider === 'raisedhand') return { ok: true, message: `Connected; ${r.created} new lead(s), ${r.skipped} skipped` };
         const leads = conn.config?.import_leads === true ? `, ${r.created} new lead(s), ${r.skipped} skipped` : '';
         return { ok: true, message: `Connected; numbers updated for ${r.days} day(s)${leads}` };
       }
@@ -436,6 +437,16 @@ export class IntegrationsService {
   async syncOutreach(connectionId: string) {
     const conn = await this.db.one<any>('SELECT * FROM integration_connections WHERE id = ?', [connectionId]);
     if (!conn || conn.kind !== 'outreach') throw notFound('Outreach connection');
+    if (conn.provider === 'raisedhand') {
+      try {
+        const result = await this.importSignalLeads(this.secretOf(conn));
+        await this.db.query('UPDATE integration_connections SET last_sync_at = now(), last_error = NULL WHERE id = ?', [conn.id]);
+        return { days: 0, ...result };
+      } catch (e: any) {
+        await this.db.query('UPDATE integration_connections SET last_error = ? WHERE id = ?', [maskPii(String(e.message)).slice(0, 500), conn.id]);
+        throw e;
+      }
+    }
     const tz = (await this.settings.workingHours()).timezone;
     const to = new Date();
     const from = new Date(to.getTime() - 90 * 86400000);
@@ -505,6 +516,66 @@ export class IntegrationsService {
       } catch {
         skipped++; // one unusable address must not stop the rest
       }
+    }
+    return { created, skipped };
+  }
+
+  /**
+   * LinkedIn leads from Raised Hand. Their lead id is kept on a timeline entry (unique per provider), so a
+   * lead is created once even when it has no email or phone to match on.
+   */
+  private async importSignalLeads(secret: string | null) {
+    const sys = { ...systemUser(), kind: 'integration' } as any;
+    const known = async (externalId: string) =>
+      (await this.db.one<any>(`SELECT reference_id FROM activities WHERE provider = 'raisedhand' AND provider_message_id = ?`, [externalId]))?.reference_id as string | undefined;
+    let created = 0;
+    let skipped = 0;
+    for (const item of await raisedhandLeads(secret)) {
+      try {
+        let leadId = await known(item.id);
+        if (!leadId) {
+          const email = item.email ? normalizeEmail(item.email) : null;
+          const phone = item.phone ? normalizePhone(item.phone) : null;
+          await this.db.tx(async () => {
+            leadId = email ? (await this.db.one<any>('SELECT id FROM leads WHERE email_normalized = ? ORDER BY created_at DESC LIMIT 1', [email]))?.id : undefined;
+            const isNew = !leadId;
+            if (!leadId) {
+              const lead = await this.leads.create(
+                sys,
+                {
+                  full_name: (item.name.length >= 2 ? item.name : 'LinkedIn lead').slice(0, 160),
+                  email: email ? item.email : null,
+                  phone: phone ? item.phone : null,
+                  company_name: item.company?.slice(0, 200) ?? null,
+                  designation: item.designation?.slice(0, 120) ?? null,
+                  message: item.note.slice(0, 10000) || null,
+                  campaign_source: 'linkedin',
+                  source_detail: 'Raised Hand',
+                },
+                { via: 'webhook', suppressAutomation: true, skipDuplicateCheck: true, contactOptional: true },
+              );
+              leadId = lead.id as string;
+            }
+            const marker = await this.activities.insertActivity(null, {
+              activity_type: 'note', direction: 'internal', subject: 'Found by Raised Hand', body: item.note || null,
+              reference_type: 'lead', reference_id: leadId!, provider: 'raisedhand', provider_message_id: item.id,
+            });
+            if (!marker) throw new Error('already imported'); // another sync got there first: undo this copy
+            if (isNew) created++;
+          });
+        }
+        if (item.interested && leadId) await advanceLeadStage(this.db, leadId, 'interested');
+      } catch {
+        skipped++; // one bad record must not stop the rest
+      }
+    }
+    for (const reply of await raisedhandReplies(secret)) {
+      const leadId = await known(reply.leadId);
+      if (!leadId) continue;
+      await this.activities.insertActivity(null, {
+        activity_type: 'note', direction: 'inbound', subject: 'LinkedIn reply', body: reply.text, occurred_at: reply.at,
+        reference_type: 'lead', reference_id: leadId, provider: 'raisedhand', provider_message_id: `reply:${reply.leadId}:${reply.at.getTime()}`,
+      });
     }
     return { created, skipped };
   }

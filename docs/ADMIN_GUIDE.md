@@ -84,3 +84,5 @@ The AI only reads records the requesting user can see, and it never changes data
 - **Meeting reminders:** Admin → Configuration → *Meeting reminders to clients*. Needs an active email connection (SendGrid). Clients are emailed before each open task of type *Meeting*; opted-out contacts are skipped.
 - **WhatsApp:** leads created by incoming WhatsApp messages are counted under the WhatsApp channel.
 - **LinkedIn:** import a CSV with `campaign_source` = `linkedin`, or post to `/api/v1/intake/campaigns/linkedin`.
+
+- **Raised Hand (LinkedIn):** Admin → Integrations → + Connection → *Outreach* / *Raisedhand*, API key in Secret. Leads are added hourly under the LinkedIn channel; their replies go on the timeline, and leads marked interested there count as interested.

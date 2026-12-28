@@ -203,7 +203,7 @@ export const PROVIDER_CATALOGUE = {
   web_form: ['web_form'],
   delivery: ['http_webhook'],
   calendar: ['ics_feed'],
-  outreach: ['salesblink'],
+  outreach: ['salesblink', 'raisedhand'],
 };
 
 export interface OutreachDay {
@@ -295,4 +295,68 @@ export async function salesblinkContacts(secret: string | null, from: Date): Pro
     }
   }
   return [...people.values()];
+}
+
+export interface SignalLead {
+  id: string;
+  name: string;
+  company: string | null;
+  designation: string | null;
+  email: string | null;
+  phone: string | null;
+  note: string;
+  interested: boolean;
+}
+
+/** Raised Hand (LinkedIn leads). Base URL as published on raisedhand.ai under Integrations, API. */
+const RAISEDHAND_API = 'https://accomplished-avocet-324.convex.site';
+
+async function raisedhandList(secret: string, path: string): Promise<any[]> {
+  const out: any[] = [];
+  let cursor: string | null = null;
+  for (let page = 0; page < 50; page++) {
+    const url = new URL(RAISEDHAND_API + path);
+    url.searchParams.set('limit', '100');
+    if (cursor) url.searchParams.set('cursor', cursor);
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${secret}` }, signal: AbortSignal.timeout(30000) });
+    if (!res.ok) throw new Error(`Raised Hand HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+    const json: any = await res.json();
+    if (!Array.isArray(json?.data)) throw new Error('Raised Hand: unexpected response');
+    out.push(...json.data);
+    cursor = json.page?.next_cursor ?? null;
+    if (!cursor || !json.data.length) break;
+  }
+  return out;
+}
+
+export async function raisedhandLeads(secret: string | null): Promise<SignalLead[]> {
+  if (!secret) throw new Error('Raised Hand API key not configured');
+  return (await raisedhandList(secret, '/v1/leads')).map((l) => {
+    const business = l.business ?? {};
+    const individual = business.entity_kind === 'individual';
+    const person = l.contact?.person ?? {};
+    const points: any[] = l.contact?.contact_points ?? [];
+    const own = (p: any) => String(p.belongs_to_named_person).toLowerCase() === 'true';
+    const email = points.find((p) => p.type === 'email' && own(p)) ?? points.find((p) => p.type === 'email');
+    // A number that is not the person's own is only useful when the lead is the business itself.
+    const phone = points.find((p) => p.type === 'phone' && own(p)) ?? (individual ? undefined : points.find((p) => p.type === 'phone'));
+    return {
+      id: String(l.lead_id),
+      name: String(person.name || business.name || '').trim(),
+      company: (individual ? l.engagement?.company : business.name) || null,
+      designation: person.role || l.engagement?.title || null,
+      email: email?.value ?? null,
+      phone: phone?.value ?? null,
+      note: [l.why_now || l.signal?.why, business.social_profile_url && `LinkedIn: ${business.social_profile_url}`, l.engagement?.post_url && `Post: ${l.engagement.post_url}`].filter(Boolean).join('\n'),
+      interested: l.outcome === 'interested',
+    };
+  });
+}
+
+export async function raisedhandReplies(secret: string | null): Promise<Array<{ leadId: string; at: Date; text: string }>> {
+  if (!secret) throw new Error('Raised Hand API key not configured');
+  return (await raisedhandList(secret, '/v1/replies'))
+    .filter((r) => r.lead_id)
+    .map((r) => ({ leadId: String(r.lead_id), at: new Date(r.replied_at), text: String(r.text ?? '').slice(0, 20000) }))
+    .filter((r) => !Number.isNaN(r.at.getTime()));
 }

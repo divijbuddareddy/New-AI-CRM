@@ -363,7 +363,7 @@ export class LeadsService {
   }
 
   // ================================================================ create / update
-  async create(user: AuthUser, body: any, opts: { via?: 'ui' | 'intake' | 'import' | 'webhook' | 'migration'; suppressAutomation?: boolean; skipDuplicateCheck?: boolean } = {}) {
+  async create(user: AuthUser, body: any, opts: { via?: 'ui' | 'intake' | 'import' | 'webhook' | 'migration'; suppressAutomation?: boolean; skipDuplicateCheck?: boolean; contactOptional?: boolean } = {}) {
     if (user.via !== 'system') {
       if (opts.via === 'intake') requirePerm(user, P.LEAD_INTAKE);
       else requirePerm(user, P.LEAD_CREATE);
@@ -373,7 +373,8 @@ export class LeadsService {
     if (b.email && !emailNorm) throw unprocessable('Validation failed', [{ field: 'email', message: 'Invalid email address' }]);
     const phoneNorm = b.phone ? normalizePhone(b.phone) : null;
     if (b.phone && !phoneNorm) throw unprocessable('Validation failed', [{ field: 'phone', message: 'Invalid phone number' }]);
-    if (!b.email && !b.phone) throw unprocessable('Validation failed', [{ field: 'email', message: 'Provide at least an email or a phone number' }]);
+    // A LinkedIn lead may arrive with only a profile link; the connector that imports it says so.
+    if (!b.email && !b.phone && !opts.contactOptional) throw unprocessable('Validation failed', [{ field: 'email', message: 'Provide at least an email or a phone number' }]);
     if ((opts.via === 'ui' || opts.via === 'import') && !b.campaign_source) {
       throw unprocessable('Validation failed', [{ field: 'campaign_source', message: 'Select the campaign channel' }]);
     }

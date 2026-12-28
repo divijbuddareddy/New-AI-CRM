@@ -254,3 +254,29 @@ describe('WhatsApp interest', () => {
     assert.deepEqual([now.total - before.total, now.interested - before.interested], [2, 1]);
   });
 });
+
+describe('Raised Hand LinkedIn leads', () => {
+  it('imports each lead once, including ones with no email or phone', async () => {
+    const conn = await ok(call('founder', 'post', '/integrations', { kind: 'outreach', provider: 'raisedhand', name: 'RH', secret: 'rh' }), 201);
+    const lead = (id: string, name: string, extra: any = {}) => ({ lead_id: id, business: { name, entity_kind: 'individual' }, contact: { person: { name }, contact_points: [] }, engagement: { company: 'Acme' }, ...extra });
+    const realFetch = global.fetch;
+    global.fetch = (async (url: any) => {
+      const u = new URL(String(url));
+      const data = u.pathname === '/v1/replies'
+        ? [{ lead_id: 'b', replied_at: '2026-12-01T10:00:00Z', text: 'Yes please' }]
+        : u.searchParams.get('cursor') ? [lead('b', 'No Contact', { outcome: 'interested' })]
+        : [lead('a', 'Has Email', { contact: { person: { name: 'Has Email' }, contact_points: [{ type: 'email', value: 'rh@x.test' }] } })];
+      return new Response(JSON.stringify({ data, page: { next_cursor: u.pathname === '/v1/leads' && !u.searchParams.get('cursor') ? 'n' : null } }), { status: 200 });
+    }) as typeof fetch;
+    const before = await card('founder', 'linkedin');
+    try {
+      const first = await ok(call('founder', 'post', `/integrations/${conn.id}/test`));
+      assert.match(first.message, /2 new lead\(s\), 0 skipped/);
+      assert.match((await ok(call('founder', 'post', `/integrations/${conn.id}/test`))).message, /0 new lead/);
+    } finally {
+      global.fetch = realFetch;
+    }
+    const now = await card('founder', 'linkedin');
+    assert.deepEqual([now.total - before.total, now.interested - before.interested], [2, 1]);
+  });
+});

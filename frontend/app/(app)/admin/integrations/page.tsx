@@ -14,6 +14,7 @@ const HELP: Record<string, string> = {
   web_form: 'Public form / landing-page intake. Use an API key with the lead.intake scope.',
   ics_feed: 'Per-user read-only calendar feed of tasks and meetings.',
   salesblink: 'SalesBlink. Secret = API key (with activity.read scope). Email campaign numbers are pulled every hour; press Test to pull them now. Config: {"import_leads": true} also adds everyone emailed as a lead.',
+  raisedhand: 'Raised Hand (LinkedIn leads). Secret = API key from Raised Hand → Integrations → API. No configuration needed. New leads are added every hour; press Test to fetch now.',
   sandbox: 'Accounting sandbox: generates sample invoices and payments marked unverified, to test reconciliation.',
 };
 
