@@ -155,3 +155,55 @@ describe('Payment reminders', () => {
     assert.equal(log.items.length, 2);
   });
 });
+
+describe('Meeting reminders', () => {
+  it('reminds the client once per meeting time, only when enabled', async () => {
+    const sales = app.get(SalesService);
+    const settings = app.get(SettingsService);
+    const l = await newLead('swedha');
+    const at = new Date(Date.now() + 3 * 3600000).toISOString();
+    const made = await ok(call('swedha', 'post', '/tasks', { subject: 'Meet client', task_type: 'meeting', reference_type: 'lead', reference_id: l.id, due_at: at }), 201);
+    const taskId = made.task?.id ?? made.id;
+    assert.equal((await sales.sendMeetingReminders()).sent, 0, 'disabled by default');
+    const cfg = await settings.get('meeting_reminders');
+    await ok(call('founder', 'put', '/config/settings/meeting_reminders', { value: { ...cfg, enabled: true } }));
+    assert.equal((await sales.sendMeetingReminders()).sent, 1);
+    assert.equal((await sales.sendMeetingReminders()).sent, 0, 'already reminded');
+    await db.query(`UPDATE tasks SET due_at = now() + interval '5 hours' WHERE id = ?`, [taskId]);
+    assert.equal((await sales.sendMeetingReminders()).sent, 1, 'rescheduled');
+    const lead = await db.one<any>('SELECT first_response_at FROM leads WHERE id = ?', [l.id]);
+    assert.equal(lead!.first_response_at, null, 'an automatic reminder is not a human response');
+  });
+});
+
+describe('Outreach numbers and logged meeting time', () => {
+  it('pulls SalesBlink daily totals onto the email card without double counting', async () => {
+    const conn = await ok(call('founder', 'post', '/integrations', { kind: 'outreach', provider: 'salesblink', name: 'SalesBlink', secret: 'test-key' }), 201);
+    const day = new Date().toISOString().slice(0, 10);
+    const realFetch = global.fetch;
+    let sentKey = '';
+    global.fetch = (async (url: any, init: any) => {
+      assert.match(String(url), /run\.salesblink\.io\/api\/public\/v1\.0\.0\/analytics\/daily/);
+      sentKey = init.headers.Authorization;
+      return new Response(JSON.stringify({ success: true, data: [{ date: day, sent: 40, opens: 12, clicks: 3, replies: 2 }] }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      assert.equal((await ok(call('founder', 'post', `/integrations/${conn.id}/test`))).ok, true);
+      await ok(call('founder', 'post', `/integrations/${conn.id}/test`));
+    } finally {
+      global.fetch = realFetch;
+    }
+    assert.equal(sentKey, 'test-key');
+    const email = (await ok(call('founder', 'get', `/dashboard/campaigns?from=${day}&to=${day}`))).channels.find((c: any) => c.channel === 'email');
+    assert.deepEqual(email.activity, { sent: 40, opens: 12, clicks: 3, replies: 2 });
+    assert.equal((await card('founder', 'linkedin') as any).activity, null);
+  });
+
+  it('keeps the date and time given for a logged meeting', async () => {
+    const l = await newLead('swedha');
+    const when = new Date(Date.now() - 2 * 86400000).toISOString();
+    const act = await ok(call('swedha', 'post', '/activities', { activity_type: 'meeting', reference_type: 'lead', reference_id: l.id, occurred_at: when, next_action: { subject: 'Follow up', due_at: new Date(Date.now() + 86400000).toISOString() } }), 201);
+    const row = await db.one<any>('SELECT occurred_at FROM activities WHERE id = ?', [act.activity?.id ?? act.id]);
+    assert.equal(new Date(row!.occurred_at).toISOString(), when);
+  });
+});

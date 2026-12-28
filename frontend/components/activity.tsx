@@ -39,7 +39,7 @@ function NextActionFields({ value, onChange }: { value: any; onChange: (v: any) 
 const naBody = (na: any) => (na ? { subject: na.subject, due_at: new Date(na.due_at).toISOString(), task_type: na.task_type } : null);
 
 export function LogActivityModal({ open, refObj, onClose, onDone, defaultType = 'call' }: { open: boolean; refObj: Ref; onClose: () => void; onDone: () => void; defaultType?: string }) {
-  const [f, setF] = useState<any>({ activity_type: defaultType, direction: 'outbound', outcome: '', body: '', subject: '', duration_min: '' });
+  const [f, setF] = useState<any>({ activity_type: defaultType, direction: 'outbound', outcome: '', body: '', subject: '', duration_min: '', occurred_at: toLocalInput(new Date()) });
   const [na, setNa] = useState<any>({ subject: 'Follow up', due_at: toLocalInput(new Date(Date.now() + 86400000)), task_type: 'follow_up' });
   const [err, setErr] = useState<any>(null);
   const [busy, setBusy] = useState(false);
@@ -57,6 +57,7 @@ export function LogActivityModal({ open, refObj, onClose, onDone, defaultType = 
           body: f.body || null,
           outcome: f.outcome || null,
           duration_seconds: f.duration_min ? Math.round(Number(f.duration_min) * 60) : null,
+          occurred_at: new Date(f.occurred_at).toISOString(),
           reference_type: refObj.type,
           reference_id: refObj.id,
           next_action: naBody(na),
@@ -76,6 +77,9 @@ export function LogActivityModal({ open, refObj, onClose, onDone, defaultType = 
         <div className="grid grid-cols-2 gap-2">
           <Field label="Type">
             <Select value={f.activity_type} onChange={up('activity_type')} options={['call', 'meeting', 'email', 'whatsapp', 'sms', 'note'].map((v) => ({ value: v, label: label(v) }))} />
+          </Field>
+          <Field label={f.activity_type === 'meeting' ? 'Meeting date and time' : 'Date and time'}>
+            <Input type="datetime-local" value={f.occurred_at} max={toLocalInput(new Date())} onChange={up('occurred_at')} required />
           </Field>
           {f.activity_type !== 'note' && (
             <Field label="Direction">

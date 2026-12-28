@@ -26,7 +26,10 @@ export class SalesService implements OnModuleInit {
   ) {}
 
   onModuleInit() {
-    this.jobs.register('payment.reminders', () => this.sendDueReminders());
+    this.jobs.register('payment.reminders', async () => {
+      await this.sendDueReminders();
+      await this.sendMeetingReminders();
+    });
   }
 
   // ------------------------------------------------------------------ campaign, stage, values, payment
@@ -233,9 +236,67 @@ export class SalesService implements OnModuleInit {
     return { sent };
   }
 
+  // ------------------------------------------------------------------ meeting reminders
+  /** Email the client ahead of each open meeting task. A rescheduled meeting is reminded again. */
+  async sendMeetingReminders() {
+    const cfg = await this.settings.get('meeting_reminders');
+    if (!cfg.enabled) return { sent: 0 };
+    const conn = await this.emailConnection();
+    if (!conn) return { sent: 0, skipped: 'no active email connection' };
+    const tz = (await this.settings.workingHours()).timezone;
+    const due = await this.db.query<any>(
+      `SELECT t.id AS task_id, t.due_at, t.reference_type, t.reference_id,
+              COALESCE(l.full_name, c.full_name) AS name, COALESCE(l.email, c.email) AS email
+         FROM tasks t
+         LEFT JOIN deals d ON t.reference_type = 'deal' AND d.id = t.reference_id
+         LEFT JOIN leads l ON t.reference_type = 'lead' AND l.id = t.reference_id AND l.merged_into_id IS NULL AND l.archived_at IS NULL
+         LEFT JOIN contacts c ON c.id = CASE WHEN t.reference_type = 'contact' THEN t.reference_id ELSE d.primary_contact_id END
+         LEFT JOIN meeting_reminder_logs r ON r.task_id = t.id AND r.meeting_at = t.due_at
+        WHERE t.task_type = 'meeting' AND t.status = 'open' AND t.due_at > now() AND t.due_at <= ?
+          AND COALESCE(l.email, c.email) IS NOT NULL AND COALESCE(l.consent_status, c.consent_status, 'unknown') <> 'opt_out'
+          AND (r.id IS NULL OR (r.status = 'failed' AND r.attempts < 3))
+        ORDER BY t.due_at LIMIT ?`,
+      [new Date(Date.now() + cfg.hours_before * 3600000), (await this.settings.get('communication')).rate_limit_per_minute],
+    );
+    let sent = 0;
+    for (const m of due) {
+      // The unique (task, meeting time) pair stops two workers sending the same reminder.
+      const claimed = await this.db.query<any>(
+        `INSERT INTO meeting_reminder_logs (id, task_id, meeting_at, recipient_email, status) VALUES (?, ?, ?, ?, 'sending')
+         ON CONFLICT (task_id, meeting_at) DO UPDATE SET status = 'sending', attempts = meeting_reminder_logs.attempts + 1
+           WHERE meeting_reminder_logs.status = 'failed' RETURNING id`,
+        [uuid(), m.task_id, m.due_at, m.email],
+      );
+      if (!claimed.length) continue;
+      const logId = claimed[0].id;
+      const when = new Date(m.due_at).toLocaleString('en-IN', { timeZone: tz, dateStyle: 'medium', timeStyle: 'short' });
+      const vars: Record<string, string> = { name: m.name ?? '', when };
+      const render = (s: string) => s.replace(/\{\{\s*(\w+)\s*\}\}/g, (_x, k) => vars[k] ?? '');
+      try {
+        const r = await MESSAGE_PROVIDERS.email[conn.provider].send(
+          { to: m.email, subject: render(cfg.subject), body: render(cfg.body), variables: vars },
+          conn.config,
+          conn.secret_enc ? decryptSecret(conn.secret_enc) : null,
+        );
+        await this.db.tx(async () => {
+          await this.db.query(`UPDATE meeting_reminder_logs SET status = 'sent', sent_at = now(), error = NULL WHERE id = ?`, [logId]);
+          await this.activities.insertActivity(null, {
+            activity_type: 'email', direction: 'outbound', subject: render(cfg.subject), body: render(cfg.body),
+            reference_type: m.reference_type, reference_id: m.reference_id,
+            provider: conn.provider, provider_message_id: r.provider_message_id, meta: { meeting_reminder: true },
+          });
+        });
+        sent++;
+      } catch (e: any) {
+        await this.db.query(`UPDATE meeting_reminder_logs SET status = 'failed', error = ? WHERE id = ?`, [maskPii(String(e?.message ?? e)).slice(0, 500), logId]);
+      }
+    }
+    return { sent };
+  }
+
   // ------------------------------------------------------------------ campaign dashboard
   /** One block per channel; channels are never added together. */
-  async campaignMetrics(user: AuthUser, where: (channel: string) => { sql: string; params: any[] }) {
+  async campaignMetrics(user: AuthUser, where: (channel: string) => { sql: string; params: any[] }, range: { from: string; to: string; owner_id?: string }) {
     if (user.scope === 'none') throw forbidden();
     const fin = can(user, P.DEAL_FINANCIALS);
     const channels: any[] = [];
@@ -250,7 +311,15 @@ export class SalesService implements OnModuleInit {
            FROM leads l WHERE ${w.sql}`,
         w.params,
       );
-      channels.push({ channel, ...r, open_proposal_value: fin ? r.open_proposal_value : null, closed_value: fin ? r.closed_value : null });
+      // Tool-reported totals are for the whole workspace, so they are not shown against a single owner.
+      const activity = range.owner_id
+        ? null
+        : await this.db.one<any>(
+            `SELECT sum(sent)::int AS sent, sum(opens)::int AS opens, sum(clicks)::int AS clicks, sum(replies)::int AS replies
+               FROM outreach_daily_stats WHERE channel = ? AND day >= ? AND day <= ? HAVING count(*) > 0`,
+            [channel, range.from, range.to],
+          );
+      channels.push({ channel, ...r, activity: activity ?? null, open_proposal_value: fin ? r.open_proposal_value : null, closed_value: fin ? r.closed_value : null });
     }
     return { channels };
   }

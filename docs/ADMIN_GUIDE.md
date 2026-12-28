@@ -77,3 +77,10 @@ The AI only reads records the requesting user can see, and it never changes data
 - **Next action**: stored as a task, with a step, owner and due date. The lead list filters and sorts by action owner and due date.
 - **Demo meetings**: logged on the lead page.
 - **Payment reminders**: off by default. Turn them on under Configuration → SLAs & policies, connect an email provider under Integrations, and add a payment link to the lead. They stop when the lead is marked paid or closed.
+
+## SalesBlink numbers, meeting reminders
+
+- **SalesBlink:** Admin → Integrations → + Connection → Type *Outreach*, provider *Salesblink*. Paste the API key (scope `activity.read`) in Secret, save, then press **Test** to pull the numbers. They refresh hourly and appear on the Email campaign card (sent, opened, clicked, replied) for the dashboard's date range. They cover the whole workspace, so they are hidden when the dashboard is filtered to one owner.
+- **Meeting reminders:** Admin → Configuration → *Meeting reminders to clients*. Needs an active email connection (SendGrid). Clients are emailed before each open task of type *Meeting*; opted-out contacts are skipped.
+- **WhatsApp:** leads created by incoming WhatsApp messages are counted under the WhatsApp channel.
+- **LinkedIn:** import a CSV with `campaign_source` = `linkedin`, or post to `/api/v1/intake/campaigns/linkedin`.

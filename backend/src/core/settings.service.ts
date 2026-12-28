@@ -60,6 +60,13 @@ export const SETTING_DEFAULTS: Record<string, any> = {
     subject: 'Payment pending for your proposal',
     body: 'Hi {{name}},\n\nThis is a reminder that payment for your proposal {{amount}} is still pending.\n\nYou can pay securely here: {{payment_link}}\n\nIf you have already paid, please ignore this email.\n\nThank you,\nAI Automation Labs',
   },
+  // Email to the client before a scheduled meeting task. Off until an admin turns it on.
+  meeting_reminders: {
+    enabled: false,
+    hours_before: 24,
+    subject: 'Reminder: our meeting on {{when}}',
+    body: 'Hi {{name}},\n\nThis is a reminder about our meeting on {{when}}.\n\nIf you need to change the time, just reply to this email.\n\nThank you,\nAI Automation Labs',
+  },
 };
 
 @Injectable()

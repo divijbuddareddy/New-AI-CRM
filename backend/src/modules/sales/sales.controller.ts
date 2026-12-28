@@ -17,6 +17,7 @@ export class SalesController {
     const f = this.dashboard.normalize(u, q);
     return this.sales.campaignMetrics(u, (channel) =>
       this.leads.filter(u, { campaign_source: channel, created_from: f.from, created_to: f.to, owner_id: f.owner_id }),
+      f,
     );
   }
 

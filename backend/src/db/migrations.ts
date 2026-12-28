@@ -848,4 +848,35 @@ CREATE VIEW lead_actions AS
    WHERE t.status <> 'cancelled';
 `,
   },
+  {
+    id: '004_outreach_stats_meeting_reminders',
+    sql: `
+ALTER TABLE integration_connections DROP CONSTRAINT integration_connections_kind_check;
+ALTER TABLE integration_connections ADD CONSTRAINT integration_connections_kind_check
+  CHECK (kind IN ('email','whatsapp','telephony','accounting','webhook_out','web_form','calendar','delivery','outreach'));
+CREATE TABLE outreach_daily_stats (
+  connection_id UUID NOT NULL REFERENCES integration_connections(id) ON DELETE CASCADE,
+  channel TEXT NOT NULL CHECK (channel IN ('email','whatsapp','linkedin')),
+  day DATE NOT NULL,
+  sent INT NOT NULL DEFAULT 0,
+  opens INT NOT NULL DEFAULT 0,
+  clicks INT NOT NULL DEFAULT 0,
+  replies INT NOT NULL DEFAULT 0,
+  bounces INT NOT NULL DEFAULT 0,
+  unsubscribes INT NOT NULL DEFAULT 0,
+  PRIMARY KEY (connection_id, day)
+);
+CREATE TABLE meeting_reminder_logs (
+  id UUID PRIMARY KEY,
+  task_id UUID NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+  meeting_at TIMESTAMPTZ NOT NULL,
+  recipient_email TEXT NOT NULL,
+  status TEXT NOT NULL CHECK (status IN ('sending','sent','failed')),
+  attempts INT NOT NULL DEFAULT 1,
+  error TEXT,
+  sent_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+  UNIQUE (task_id, meeting_at)
+);
+`,
+  },
 ];

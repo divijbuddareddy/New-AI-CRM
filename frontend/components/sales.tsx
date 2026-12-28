@@ -36,6 +36,11 @@ export function CampaignCards({ from, to, owner }: { from: string; to: string; o
               </Link>
             ))}
           </dl>
+          {c.activity && (
+            <p className="mt-3 border-t pt-2 text-xs text-gray-600">
+              Sent <b>{num(c.activity.sent)}</b> · Opened <b>{num(c.activity.opens)}</b> · Clicked <b>{num(c.activity.clicks)}</b> · Replied <b>{num(c.activity.replies)}</b>
+            </p>
+          )}
           {c.closed_value !== null && (
             <p className="mt-3 border-t pt-2 text-xs text-gray-600">
               Open proposals <b>{inr(c.open_proposal_value)}</b> · Closed revenue <b>{inr(c.closed_value)}</b>
@@ -361,6 +366,40 @@ export function ReminderSettings({ value, onSaved }: { value: any; onSaved: () =
           <Input value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} required />
         </Field>
         <Field label="Message" hint="Placeholders: {{name}} {{company}} {{amount}} {{payment_link}}">
+          <Textarea rows={8} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} required />
+        </Field>
+        <Button variant="primary" type="submit" busy={s.busy}>Save</Button>
+      </form>
+      {node}
+    </Card>
+  );
+}
+
+/** Admin: email sent to the client before a scheduled meeting. */
+export function MeetingReminderSettings({ value, onSaved }: { value: any; onSaved: () => void }) {
+  const [f, setF] = useState<any>(value);
+  const { flash, node } = useFlash();
+  const s = useSave(() => {
+    flash('Meeting reminders saved');
+    onSaved();
+  });
+  return (
+    <Card title="Meeting reminders to clients (email)">
+      <form
+        className="space-y-3"
+        onSubmit={(e) => s.save(e, () => api('/config/settings/meeting_reminders', { method: 'PUT', body: { value: { ...f, hours_before: Number(f.hours_before) } } }))}
+      >
+        <ErrorBox error={s.err} />
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={f.enabled} onChange={(e) => setF({ ...f, enabled: e.target.checked })} /> Send reminders automatically
+        </label>
+        <Field label="Hours before the meeting" hint="Applies to open tasks of type Meeting">
+          <Input type="number" min={1} max={168} value={f.hours_before} onChange={(e) => setF({ ...f, hours_before: e.target.value })} required />
+        </Field>
+        <Field label="Subject">
+          <Input value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} required />
+        </Field>
+        <Field label="Message" hint="Placeholders: {{name}} {{when}}">
           <Textarea rows={8} value={f.body} onChange={(e) => setF({ ...f, body: e.target.value })} required />
         </Field>
         <Button variant="primary" type="submit" busy={s.busy}>Save</Button>

@@ -75,6 +75,7 @@ export class WorkerService implements OnApplicationShutdown {
     await this.jobs.enqueue('automation.scan', {}, { idempotencyKey: `scan:${minuteKey}`, maxAttempts: 1 });
     await this.jobs.recoverStale();
     await this.jobs.enqueue('payment.reminders', {}, { idempotencyKey: `payrem:${minuteKey.slice(0, 15)}`, maxAttempts: 1 });
+    await this.jobs.enqueue('outreach.sync_all', {}, { idempotencyKey: `outreach:${minuteKey.slice(0, 13)}`, maxAttempts: 1 });
     const wh = await this.settings.workingHours();
     const digest = await this.settings.get('digest');
     const today = localDate(now, wh.timezone);

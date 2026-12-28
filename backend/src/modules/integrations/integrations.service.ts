@@ -5,7 +5,7 @@ import { AuthUser, can, loadAuthUser, requirePerm, systemUser } from '../../comm
 import { P } from '../../common/permissions';
 import { AppError, badRequest, forbidden, notFound, parse, unauthorized, unprocessable } from '../../common/http';
 import { loadScoped } from '../../common/scope';
-import { decryptSecret, encryptSecret, hmacSha256, maskPii, normalizeEmail, normalizePhone, safeEqual, uuid } from '../../common/util';
+import { decryptSecret, encryptSecret, hmacSha256, localDate, maskPii, normalizeEmail, normalizePhone, safeEqual, uuid } from '../../common/util';
 import { EVENTS, EventsService } from '../../core/events.service';
 import { JobsService } from '../../core/jobs.service';
 import { SettingsService } from '../../core/settings.service';
@@ -13,10 +13,10 @@ import { ActivitiesService } from '../activities/activities.service';
 import { AutomationService } from '../automation/automation.service';
 import { LeadsService } from '../leads/leads.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { ACCOUNTING_PROVIDERS, MESSAGE_PROVIDERS, PROVIDER_CATALOGUE } from './providers';
+import { ACCOUNTING_PROVIDERS, MESSAGE_PROVIDERS, PROVIDER_CATALOGUE, salesblinkDaily } from './providers';
 
 const connectionSchema = z.object({
-  kind: z.enum(['email', 'whatsapp', 'telephony', 'accounting', 'webhook_out', 'web_form', 'calendar', 'delivery']),
+  kind: z.enum(['email', 'whatsapp', 'telephony', 'accounting', 'webhook_out', 'web_form', 'calendar', 'delivery', 'outreach']),
   provider: z.string().min(2).max(40),
   name: z.string().min(2).max(120),
   status: z.enum(['active', 'disabled']).default('active'),
@@ -50,6 +50,7 @@ export class IntegrationsService {
     this.jobs.register('integration.call', (p) => this.callIntegration(p));
     this.jobs.register('revenue.reconcile', (p) => this.reconcile(p.connection_id));
     this.jobs.register('revenue.reconcile_all', () => this.reconcileAll());
+    this.jobs.register('outreach.sync_all', () => this.syncOutreachAll());
     // System emails (password reset, invitations, digests) use the first active email connection.
     this.notifications.registerEmailSender(async (to, subject, body) => {
       const conn = await this.db.one<any>(`SELECT * FROM integration_connections WHERE kind = 'email' AND status = 'active' ORDER BY created_at LIMIT 1`);
@@ -119,6 +120,10 @@ export class IntegrationsService {
     const conn = await this.db.one<any>('SELECT * FROM integration_connections WHERE id = ?', [id]);
     if (!conn) throw notFound('Connection');
     try {
+      if (conn.kind === 'outreach') {
+        const r = await this.syncOutreach(conn.id);
+        return { ok: true, message: `Connected; numbers updated for ${r.days} day(s)` };
+      }
       if (conn.kind === 'accounting') {
         const docs = await ACCOUNTING_PROVIDERS[conn.provider].fetchDocuments(new Date(Date.now() - 86400000), conn.config, this.secretOf(conn), { wonDeals: [] });
         return { ok: true, message: `Connector reachable; ${docs.length} document(s) in the last 24h` };
@@ -292,7 +297,7 @@ export class IntegrationsService {
         const profileName = item.contacts?.[0]?.profile?.name ?? 'WhatsApp contact';
         const lead = await this.leads.create(
           sys,
-          { full_name: profileName, phone: '+' + m.from, message: text, source_id: (await this.db.one<any>(`SELECT id FROM lead_sources WHERE slug = 'whatsapp'`))?.id ?? null },
+          { full_name: profileName, phone: '+' + m.from, message: text, campaign_source: 'whatsapp', source_id: (await this.db.one<any>(`SELECT id FROM lead_sources WHERE slug = 'whatsapp'`))?.id ?? null },
           { via: 'webhook' },
         );
         ref = { type: 'lead', id: lead.id };
@@ -410,6 +415,44 @@ export class IntegrationsService {
       }),
     );
     return { status: result.status, provider_message_id: result.provider_message_id, activity_id: activity?.id };
+  }
+
+  // ======================================================== outreach campaign numbers
+  async syncOutreachAll() {
+    const conns = await this.db.query<any>(`SELECT id FROM integration_connections WHERE kind = 'outreach' AND status = 'active'`);
+    for (const c of conns) {
+      // One broken connection must not stop the others; the error is kept on the connection.
+      await this.syncOutreach(c.id).catch(() => undefined);
+    }
+  }
+
+  /** Replace the last 90 days of daily totals with what the outreach tool reports now. */
+  async syncOutreach(connectionId: string) {
+    const conn = await this.db.one<any>('SELECT * FROM integration_connections WHERE id = ?', [connectionId]);
+    if (!conn || conn.kind !== 'outreach') throw notFound('Outreach connection');
+    const tz = (await this.settings.workingHours()).timezone;
+    const to = new Date();
+    const from = new Date(to.getTime() - 90 * 86400000);
+    try {
+      const days = await salesblinkDaily(this.secretOf(conn), from, to, tz);
+      await this.db.tx(async () => {
+        // The first day of the window is partial, so it keeps the fuller figure from an earlier sync.
+        const firstFullDay = localDate(new Date(from.getTime() + 86400000), tz);
+        await this.db.query('DELETE FROM outreach_daily_stats WHERE connection_id = ? AND day >= ?', [conn.id, firstFullDay]);
+        for (const d of days) {
+          await this.db.query(
+            `INSERT INTO outreach_daily_stats (connection_id, channel, day, sent, opens, clicks, replies, bounces, unsubscribes)
+             VALUES (?, 'email', ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (connection_id, day) DO NOTHING`,
+            [conn.id, d.day, d.sent, d.opens, d.clicks, d.replies, d.bounces, d.unsubscribes],
+          );
+        }
+        await this.db.query('UPDATE integration_connections SET last_sync_at = now(), last_error = NULL WHERE id = ?', [conn.id]);
+      });
+      return { days: days.length };
+    } catch (e: any) {
+      await this.db.query('UPDATE integration_connections SET last_error = ? WHERE id = ?', [maskPii(String(e.message)).slice(0, 500), conn.id]);
+      throw e;
+    }
   }
 
   // ======================================================== accounting & delivery

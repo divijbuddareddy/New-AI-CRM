@@ -203,4 +203,38 @@ export const PROVIDER_CATALOGUE = {
   web_form: ['web_form'],
   delivery: ['http_webhook'],
   calendar: ['ics_feed'],
+  outreach: ['salesblink'],
 };
+
+export interface OutreachDay {
+  day: string; // YYYY-MM-DD
+  sent: number;
+  opens: number;
+  clicks: number;
+  replies: number;
+  bounces: number;
+  unsubscribes: number;
+}
+
+/** SalesBlink public API, daily email campaign totals. secret: the API key. */
+export async function salesblinkDaily(secret: string | null, from: Date, to: Date, timezone: string): Promise<OutreachDay[]> {
+  if (!secret) throw new Error('SalesBlink API key not configured');
+  const url = new URL('https://run.salesblink.io/api/public/v1.0.0/analytics/daily');
+  url.searchParams.set('from', String(from.getTime()));
+  url.searchParams.set('to', String(to.getTime()));
+  url.searchParams.set('timezone', timezone);
+  const res = await fetch(url, { headers: { Authorization: secret }, signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`SalesBlink HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  const json: any = await res.json();
+  if (json?.success === false || !Array.isArray(json?.data)) throw new Error(`SalesBlink: ${json?.message ?? 'unexpected response'}`);
+  const n = (v: unknown) => Math.max(0, Math.round(Number(v) || 0));
+  return json.data.map((d: any) => ({
+    day: String(d.date).slice(0, 10),
+    sent: n(d.sent),
+    opens: n(d.opens),
+    clicks: n(d.clicks),
+    replies: n(d.replies),
+    bounces: n(d.bounces),
+    unsubscribes: n(d.unsubscribes),
+  }));
+}

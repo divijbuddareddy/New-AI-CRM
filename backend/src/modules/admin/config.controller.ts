@@ -301,6 +301,12 @@ function validateSetting(key: string, value: any) {
       subject: z.string().min(3).max(200),
       body: z.string().min(10).max(5000).refine((t) => t.includes('{{payment_link}}'), 'The message must include {{payment_link}}'),
     }),
+    meeting_reminders: z.object({
+      enabled: z.boolean(),
+      hours_before: z.number().int().min(1).max(168),
+      subject: z.string().min(3).max(200),
+      body: z.string().min(10).max(5000).refine((t) => t.includes('{{when}}'), 'The message must include {{when}}'),
+    }),
   };
   const v = parse(schemas[key], value);
   if (key === 'working_hours' || key === 'company') {
