@@ -1,3 +1,4 @@
+import { resendProvider } from '../modules/integrations/providers';
 /** Sales enhancements PRD: campaign dashboard, proposal values, next actions, demo logs, payment reminders. */
 import { after, before, describe, it } from 'node:test';
 import assert from 'node:assert/strict';
@@ -284,5 +285,23 @@ describe('Raised Hand LinkedIn leads', () => {
     }
     const now = await card('founder', 'linkedin');
     assert.deepEqual([now.total - before.total, now.interested - before.interested], [2, 1]);
+  });
+});
+
+describe('Resend email', () => {
+  it('sends the message in the shape Resend expects', async () => {
+    const realFetch = global.fetch;
+    let sent: any;
+    global.fetch = (async (url: any, init: any) => {
+      sent = { url: String(url), auth: init.headers.Authorization, body: JSON.parse(init.body) };
+      return new Response(JSON.stringify({ id: 're_1' }), { status: 200 });
+    }) as typeof fetch;
+    try {
+      const r = await resendProvider.send({ to: 'a@x.test', subject: 'Hi', body: 'Body' }, { from_email: 's@x.test', from_name: 'Sales' }, 'k');
+      assert.equal(r.provider_message_id, 're_1');
+    } finally {
+      global.fetch = realFetch;
+    }
+    assert.deepEqual(sent, { url: 'https://api.resend.com/emails', auth: 'Bearer k', body: { from: 'Sales <s@x.test>', to: ['a@x.test'], subject: 'Hi', text: 'Body' } });
   });
 });

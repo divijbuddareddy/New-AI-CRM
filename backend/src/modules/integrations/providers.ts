@@ -96,6 +96,20 @@ export const sendgridProvider: MessageProvider = {
   },
 };
 
+/** Resend email API. config: { from_email, from_name } secret: API key */
+export const resendProvider: MessageProvider = {
+  async send(input, config, secret) {
+    if (!secret) throw new Error('Resend API key not configured');
+    if (!config?.from_email) throw new Error('from_email not configured');
+    const r = await postJson(
+      'https://api.resend.com/emails',
+      { from: config.from_name ? `${config.from_name} <${config.from_email}>` : config.from_email, to: [input.to], subject: input.subject ?? '(no subject)', text: input.body },
+      { Authorization: `Bearer ${secret}` },
+    );
+    return { provider_message_id: r.json?.id ?? 'resend_' + randomToken(8), status: 'queued' };
+  },
+};
+
 /**
  * WhatsApp Business Cloud API (Meta). config: { phone_number_id, api_version, language, verify_token }.
  * secret: the access token, or JSON {"access_token":"...","app_secret":"..."} (app_secret verifies inbound webhooks). Templates only.
@@ -129,7 +143,7 @@ export const metaWhatsappProvider: MessageProvider = {
 };
 
 export const MESSAGE_PROVIDERS: Record<string, Record<string, MessageProvider>> = {
-  email: { console: consoleProvider, http_webhook: httpWebhookProvider, sendgrid: sendgridProvider },
+  email: { console: consoleProvider, http_webhook: httpWebhookProvider, sendgrid: sendgridProvider, resend: resendProvider },
   whatsapp: { console: consoleProvider, http_webhook: httpWebhookProvider, meta_whatsapp: metaWhatsappProvider },
   telephony: { console: consoleProvider, http_webhook: httpWebhookProvider },
 };
@@ -195,7 +209,7 @@ export const ACCOUNTING_PROVIDERS: Record<string, AccountingProvider> = {
 };
 
 export const PROVIDER_CATALOGUE = {
-  email: ['console', 'http_webhook', 'sendgrid'],
+  email: ['console', 'http_webhook', 'sendgrid', 'resend'],
   whatsapp: ['console', 'http_webhook', 'meta_whatsapp'],
   telephony: ['console', 'http_webhook'],
   accounting: Object.keys(ACCOUNTING_PROVIDERS),
