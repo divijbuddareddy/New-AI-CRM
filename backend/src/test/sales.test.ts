@@ -252,6 +252,12 @@ describe('WhatsApp interest', () => {
     await receive('919700000002', { type: 'button', button: { text: 'Not interested' } });
     const now = await card('founder', 'whatsapp');
     assert.deepEqual([now.total - before.total, now.interested - before.interested], [2, 1]);
+    await db.query(`UPDATE integration_connections SET config = '{"leads_only_interested": true}' WHERE provider = 'meta_whatsapp'`);
+    await receive('919700000003', { type: 'text', text: { body: 'Hello, what is the price?' } });
+    assert.equal((await card('founder', 'whatsapp')).total, now.total, 'a plain message is not a lead');
+    await receive('919700000003', { type: 'button', button: { text: 'Interested' } });
+    const last = await card('founder', 'whatsapp');
+    assert.deepEqual([last.total - now.total, last.interested - now.interested], [1, 1]);
   });
 });
 

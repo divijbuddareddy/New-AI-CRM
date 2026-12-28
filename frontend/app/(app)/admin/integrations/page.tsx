@@ -9,7 +9,7 @@ const HELP: Record<string, string> = {
   console: 'Development only: messages are logged, not sent.',
   http_webhook: 'Posts each message to your relay URL (config.url) with an HMAC signature.',
   sendgrid: 'SendGrid. Secret = API key. Config: {"from_email": "sales@yourdomain.com", "from_name": "Your Company"}. The sender must be verified in SendGrid.',
-  meta_whatsapp: 'WhatsApp Cloud API. Config: {"phone_number_id": "...", "verify_token": "any-string-you-choose"}. Secret: either the access token, or JSON {"access_token": "...", "app_secret": "..."} so incoming messages can be verified.',
+  meta_whatsapp: 'WhatsApp Cloud API. Config: {"phone_number_id": "...", "verify_token": "any-string-you-choose"}. Secret: either the access token, or JSON {"access_token": "...", "app_secret": "..."} so incoming messages can be verified. Add "leads_only_interested": true to the configuration to create leads only when someone taps Interested.',
   signed_webhook: 'Sends CRM events to config.url, signed with the secret (X-CRM-Signature).',
   web_form: 'Public form / landing-page intake. Use an API key with the lead.intake scope.',
   ics_feed: 'Per-user read-only calendar feed of tasks and meetings.',

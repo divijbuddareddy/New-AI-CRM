@@ -298,6 +298,10 @@ export class IntegrationsService {
       const choice = m.button?.text ?? m.interactive?.button_reply?.title ?? m.interactive?.list_reply?.title;
       const text = m.text?.body ?? choice ?? `[${m.type}]`;
       let ref = await this.matchByPhone(phone);
+      // A tap on "Interested" (or typing just that). "Not interested" does not match.
+      const interested = /^\W*(yes\W+)?((i\s*am|i'm|im)\s+)?interested\W*$/i.test(text);
+      // With this setting, a stranger becomes a lead only by showing interest; other messages are ignored.
+      if (!ref && !interested && conn.config?.leads_only_interested === true) return { ignored: 'not interested' };
       if (!ref) {
         const profileName = item.contacts?.[0]?.profile?.name ?? 'WhatsApp contact';
         const lead = await this.leads.create(
@@ -311,8 +315,7 @@ export class IntegrationsService {
         activity_type: 'whatsapp', direction: 'inbound', subject: 'WhatsApp message', body: text, reference_type: ref.type, reference_id: ref.id,
         provider: 'meta_whatsapp', provider_message_id: m.id, occurred_at: m.timestamp ? new Date(Number(m.timestamp) * 1000) : new Date(),
       });
-      // A tap on "Interested" (or typing just that) counts the lead as interested. "Not interested" does not.
-      if (ref.type === 'lead' && /^\W*(yes\W+)?((i\s*am|i'm|im)\s+)?interested\W*$/i.test(text)) await advanceLeadStage(this.db, ref.id, 'interested');
+      if (ref.type === 'lead' && interested) await advanceLeadStage(this.db, ref.id, 'interested');
       if (/^\s*(stop|unsubscribe)\s*$/i.test(text)) await this.recordConsent(ref.type, ref.id, 'whatsapp', 'opt_out', 'whatsapp keyword');
       return { reference: ref };
     }
