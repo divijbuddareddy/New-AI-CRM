@@ -238,3 +238,61 @@ export async function salesblinkDaily(secret: string | null, from: Date, to: Dat
     unsubscribes: n(d.unsubscribes),
   }));
 }
+
+export interface OutreachContact {
+  email: string;
+  name: string;
+  company: string | null;
+  replies: Array<{ id: string; at: Date; text: string }>;
+}
+
+async function salesblinkGet(secret: string, path: string): Promise<any> {
+  const res = await fetch('https://run.salesblink.io/api/public/v1.0.0' + path, { headers: { Authorization: secret }, signal: AbortSignal.timeout(30000) });
+  if (!res.ok) throw new Error(`SalesBlink HTTP ${res.status}: ${(await res.text()).slice(0, 300)}`);
+  return res.json();
+}
+
+/** Newest-first activity log (/sent, /replies): a plain array, 100 rows a page. */
+async function salesblinkLog(secret: string, kind: 'sent' | 'replies', from: Date): Promise<any[]> {
+  const out: any[] = [];
+  for (let page = 1; page <= 50; page++) {
+    const json = await salesblinkGet(secret, `/${kind}?per_page=100&page=${page}&from=${from.getTime()}`);
+    const rows: any[] = Array.isArray(json) ? json : (json?.data ?? []);
+    out.push(...rows);
+    if (rows.length < 100) break;
+  }
+  return out;
+}
+
+/** Everyone SalesBlink has emailed or heard from since `from`, with names where the sequence has them. */
+export async function salesblinkContacts(secret: string | null, from: Date): Promise<OutreachContact[]> {
+  if (!secret) throw new Error('SalesBlink API key not configured');
+  const sent = await salesblinkLog(secret, 'sent', from);
+  const replies = await salesblinkLog(secret, 'replies', from);
+  const people = new Map<string, OutreachContact>();
+  const sequences = new Set<string>();
+  for (const row of [...sent, ...replies]) {
+    const email = String(row.email ?? '').trim().toLowerCase();
+    if (!email.includes('@')) continue;
+    if (!people.has(email)) people.set(email, { email, name: '', company: null, replies: [] });
+    if (row.sequence) sequences.add(String(row.sequence));
+  }
+  for (const r of replies) {
+    people.get(String(r.email ?? '').trim().toLowerCase())?.replies.push({ id: String(r.id), at: new Date(Number(r.time) || Date.now()), text: String(r.message ?? '').slice(0, 20000) });
+  }
+  for (const id of sequences) {
+    for (let skip = 0; skip < 5000; ) {
+      const json = await salesblinkGet(secret, `/sequences/${encodeURIComponent(id)}/leads?limit=500&skip=${skip}`);
+      const rows: any[] = json?.data ?? [];
+      for (const l of rows) {
+        const person = people.get(String(l.email ?? '').trim().toLowerCase());
+        if (!person) continue;
+        person.name = [l.first_name, l.last_name].filter(Boolean).join(' ').trim() || person.name;
+        person.company = l.company_name || person.company;
+      }
+      skip += rows.length;
+      if (!rows.length || skip >= (json?.total ?? 0)) break;
+    }
+  }
+  return [...people.values()];
+}

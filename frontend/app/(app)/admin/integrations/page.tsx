@@ -13,7 +13,7 @@ const HELP: Record<string, string> = {
   signed_webhook: 'Sends CRM events to config.url, signed with the secret (X-CRM-Signature).',
   web_form: 'Public form / landing-page intake. Use an API key with the lead.intake scope.',
   ics_feed: 'Per-user read-only calendar feed of tasks and meetings.',
-  salesblink: 'SalesBlink. Secret = API key (with activity.read scope). No configuration needed. Email campaign numbers are pulled every hour; press Test to pull them now.',
+  salesblink: 'SalesBlink. Secret = API key (with activity.read scope). Email campaign numbers are pulled every hour; press Test to pull them now. Config: {"import_leads": true} also adds everyone emailed as a lead.',
   sandbox: 'Accounting sandbox: generates sample invoices and payments marked unverified, to test reconciliation.',
 };
 

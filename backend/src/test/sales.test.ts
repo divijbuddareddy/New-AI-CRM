@@ -207,3 +207,32 @@ describe('Outreach numbers and logged meeting time', () => {
     assert.equal(new Date(row!.occurred_at).toISOString(), when);
   });
 });
+
+describe('Outreach lead import', () => {
+  it('adds emailed contacts once, keeps replies, and only when switched on', async () => {
+    const conn = await ok(call('founder', 'post', '/integrations', { kind: 'outreach', provider: 'salesblink', name: 'Import', secret: 'k' }), 201);
+    const realFetch = global.fetch;
+    global.fetch = (async (url: any) => {
+      const u = String(url);
+      const json = u.includes('/analytics/daily') ? { success: true, data: [] }
+        : u.includes('/sent') ? [{ id: 's1', email: 'New.Person@x.test', sequence: 'q' }, { id: 's2', email: 'quiet@x.test', sequence: 'q' }]
+        : u.includes('/replies') ? [{ id: 'r1', email: 'new.person@x.test', message: 'Tell me more', time: Date.now() - 1000 }]
+        : { data: [{ email: 'new.person@x.test', first_name: 'New', last_name: 'Person', company_name: 'Acme' }], total: 1 };
+      return new Response(JSON.stringify(json), { status: 200 });
+    }) as typeof fetch;
+    const count = async () => (await db.one<any>(`SELECT count(*)::int AS c FROM leads WHERE source_detail = 'SalesBlink'`))!.c;
+    try {
+      await ok(call('founder', 'post', `/integrations/${conn.id}/test`));
+      assert.equal(await count(), 0, 'off unless configured');
+      await ok(call('founder', 'patch', `/integrations/${conn.id}`, { config: { import_leads: true } }));
+      await ok(call('founder', 'post', `/integrations/${conn.id}/test`));
+      await ok(call('founder', 'post', `/integrations/${conn.id}/test`));
+    } finally {
+      global.fetch = realFetch;
+    }
+    assert.equal(await count(), 2);
+    const lead = await db.one<any>(`SELECT id, full_name, company_name, campaign_source, pipeline_stage FROM leads WHERE email_normalized = 'new.person@x.test'`);
+    assert.deepEqual([lead!.full_name, lead!.company_name, lead!.campaign_source, lead!.pipeline_stage], ['New Person', 'Acme', 'email', 'new']);
+    assert.equal((await db.one<any>(`SELECT count(*)::int AS c FROM activities WHERE provider = 'salesblink' AND reference_id = ?`, [lead!.id]))!.c, 1);
+  });
+});

@@ -13,7 +13,7 @@ import { ActivitiesService } from '../activities/activities.service';
 import { AutomationService } from '../automation/automation.service';
 import { LeadsService } from '../leads/leads.service';
 import { NotificationsService } from '../notifications/notifications.service';
-import { ACCOUNTING_PROVIDERS, MESSAGE_PROVIDERS, PROVIDER_CATALOGUE, salesblinkDaily } from './providers';
+import { ACCOUNTING_PROVIDERS, MESSAGE_PROVIDERS, PROVIDER_CATALOGUE, salesblinkContacts, salesblinkDaily } from './providers';
 
 const connectionSchema = z.object({
   kind: z.enum(['email', 'whatsapp', 'telephony', 'accounting', 'webhook_out', 'web_form', 'calendar', 'delivery', 'outreach']),
@@ -122,7 +122,8 @@ export class IntegrationsService {
     try {
       if (conn.kind === 'outreach') {
         const r = await this.syncOutreach(conn.id);
-        return { ok: true, message: `Connected; numbers updated for ${r.days} day(s)` };
+        const leads = conn.config?.import_leads === true ? `, ${r.created} new lead(s), ${r.skipped} skipped` : '';
+        return { ok: true, message: `Connected; numbers updated for ${r.days} day(s)${leads}` };
       }
       if (conn.kind === 'accounting') {
         const docs = await ACCOUNTING_PROVIDERS[conn.provider].fetchDocuments(new Date(Date.now() - 86400000), conn.config, this.secretOf(conn), { wonDeals: [] });
@@ -448,11 +449,59 @@ export class IntegrationsService {
         }
         await this.db.query('UPDATE integration_connections SET last_sync_at = now(), last_error = NULL WHERE id = ?', [conn.id]);
       });
-      return { days: days.length };
+      // Adding people to the CRM is a separate, explicit choice on the connection.
+      const imported = conn.config?.import_leads === true ? await this.importOutreachContacts(this.secretOf(conn), from) : { created: 0, skipped: 0 };
+      return { days: days.length, ...imported };
     } catch (e: any) {
       await this.db.query('UPDATE integration_connections SET last_error = ? WHERE id = ?', [maskPii(String(e.message)).slice(0, 500), conn.id]);
       throw e;
     }
+  }
+
+  /**
+   * Create a lead for everyone the outreach tool has emailed who is not already in the CRM, and put their
+   * replies on the timeline. No assignment or SLA automations: these are cold campaign contacts.
+   */
+  private async importOutreachContacts(secret: string | null, from: Date) {
+    const sys = { ...systemUser(), kind: 'integration' } as any;
+    let created = 0;
+    let skipped = 0;
+    for (const person of await salesblinkContacts(secret, from)) {
+      const email = normalizeEmail(person.email);
+      if (!email) {
+        skipped++;
+        continue;
+      }
+      try {
+        // Merged and archived leads count too, so a removed contact does not come back.
+        let leadId: string | undefined = (await this.db.one<any>('SELECT id FROM leads WHERE email_normalized = ? ORDER BY (merged_into_id IS NULL) DESC, created_at DESC LIMIT 1', [email]))?.id;
+        if (!leadId) {
+          const fallback = person.email.split('@')[0];
+          const lead = await this.leads.create(
+            sys,
+            {
+              full_name: (person.name.length >= 2 ? person.name : fallback.length >= 2 ? fallback : person.email).slice(0, 160),
+              email: person.email,
+              company_name: person.company?.slice(0, 200) ?? null,
+              campaign_source: 'email',
+              source_detail: 'SalesBlink',
+            },
+            { via: 'webhook', suppressAutomation: true, skipDuplicateCheck: true },
+          );
+          leadId = lead.id as string;
+          created++;
+        }
+        for (const reply of person.replies) {
+          await this.activities.insertActivity(null, {
+            activity_type: 'email', direction: 'inbound', subject: 'Reply to email campaign', body: reply.text, occurred_at: reply.at,
+            reference_type: 'lead', reference_id: leadId!, provider: 'salesblink', provider_message_id: reply.id,
+          });
+        }
+      } catch {
+        skipped++; // one unusable address must not stop the rest
+      }
+    }
+    return { created, skipped };
   }
 
   // ======================================================== accounting & delivery

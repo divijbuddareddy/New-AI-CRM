@@ -80,7 +80,7 @@ The AI only reads records the requesting user can see, and it never changes data
 
 ## SalesBlink numbers, meeting reminders
 
-- **SalesBlink:** Admin → Integrations → + Connection → Type *Outreach*, provider *Salesblink*. Paste the API key (scope `activity.read`) in Secret, save, then press **Test** to pull the numbers. They refresh hourly and appear on the Email campaign card (sent, opened, clicked, replied) for the dashboard's date range. They cover the whole workspace, so they are hidden when the dashboard is filtered to one owner.
+- **SalesBlink:** Admin → Integrations → + Connection → Type *Outreach*, provider *Salesblink*. Paste the API key (scope `activity.read`) in Secret, save, then press **Test** to pull the numbers. To also create a lead for everyone SalesBlink has emailed (hourly, no duplicates, replies added to the timeline), set the connection configuration to `{"import_leads": true}`. They refresh hourly and appear on the Email campaign card (sent, opened, clicked, replied) for the dashboard's date range. They cover the whole workspace, so they are hidden when the dashboard is filtered to one owner.
 - **Meeting reminders:** Admin → Configuration → *Meeting reminders to clients*. Needs an active email connection (SendGrid). Clients are emailed before each open task of type *Meeting*; opted-out contacts are skipped.
 - **WhatsApp:** leads created by incoming WhatsApp messages are counted under the WhatsApp channel.
 - **LinkedIn:** import a CSV with `campaign_source` = `linkedin`, or post to `/api/v1/intake/campaigns/linkedin`.
